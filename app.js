@@ -103,7 +103,7 @@ function dayName(s) {
 const entry = x => {
   const c = C.catOf(x), mark = badge(c);
   if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
-  return el('button', { class: 'entry', type: 'button', 'data-id': x.id, on: () => entrySheet(C.kindOf(x), x) }, mark,
+  return el('button', { class: 'entry', type: 'button', 'data-id': x.id, on: () => x.sub ? subSheet(C.subs().find(s => s.id === x.sub)) : entrySheet(C.kindOf(x), x) }, mark,
     el('span', { class: 'what' }, x.note || c.name, x.note && el('small', {}, c.name)), el('span', { class: 'num' }, money(x.cents)));
 };
 function days(list) {
@@ -172,6 +172,7 @@ function render() {
   const note = notice();
   $('view').replaceChildren(
     el('header', {}, el('h1', {}, L.tabs[tab]), el('div', { class: 'row' },
+      tab === 'expense' && roundBtn(L.subs, subsSheet, icon('arrows-clockwise')),
       tab !== 'overview' && roundBtn(L.search, () => { query = ''; render().focus(); }, icon('magnifying-glass')),
       tab === 'overview' && roundBtn(L.backupSheet, backupSheet, icon('export')),
       roundBtn(L.settings, settings, icon('sliders-horizontal')))),
@@ -216,6 +217,13 @@ function amountField(cents) {
   return [el('label', { class: 'amount' }, el('span', {}, symbol), input), input];
 }
 
+function catChips(list, chosen, pick) {
+  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': L.category }, list.map(c => {
+    const b = el('button', { type: 'button', 'aria-pressed': String(c.id === chosen), on: () => { pick(c.id); for (const o of chips.children) o.setAttribute('aria-pressed', String(o === b)); } }, icon(iconName(c)), c.name);
+    return b;
+  }));
+  return chips;
+}
 function entrySheet(kind, x) {
   const t = L.kinds[kind], [field, amount] = amountField(x?.cents);
   const note = el('input', { id: 'note', maxlength: 80, autocomplete: 'off', placeholder: L.optional, value: x?.note || '' });
@@ -223,10 +231,7 @@ function entrySheet(kind, x) {
   const err = errorLine(), lastKey = kind === 'income' ? 'lastIncomeCat' : 'lastCat';
   const live = C.liveCats(kind), recent = setting.get(lastKey);
   let cat = x ? C.catOf(x).id : live.some(c => c.id === recent) ? recent : live[0].id;
-  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': L.category }, live.map(c => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(c.id === cat), on: () => { cat = c.id; for (const o of chips.children) o.setAttribute('aria-pressed', String(o === b)); } }, icon(iconName(c)), c.name);
-    return b;
-  }));
+  const chips = catChips(live, cat, id => { cat = id; });
   const save = () => {
     const cents = C.parseAmount(amount.value);
     if (!cents) { err.textContent = L.badAmount(C.plainAmount(1250)); amount.focus(); return; }
@@ -246,6 +251,39 @@ function entrySheet(kind, x) {
   show(x ? t.edit : t.new, btn(L.cancel, close, 'link quiet'), btn(x ? L.save : L.add, save), f);
   form = x ? null : date;
   if (!x) amount.focus();
+}
+
+function subsSheet() {
+  const list = C.subs(), now = C.today().slice(0, 7);
+  show(L.subs, el('span'), btn(L.done, close),
+    list.length && el('div', { class: 'card subtotal' }, el('small', {}, L.perMonth), el('div', { class: 'total num red' }, money(C.sum(list)))),
+    el('div', { class: 'card list set' }, list.map(s => {
+      const c = C.catOf(s), mark = badge(c);
+      if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
+      return el('button', { type: 'button', on: () => subSheet(s) }, mark, el('span', { class: 'what' }, s.name, el('small', {}, L.payDay(s.day) + (s.from > now ? ` · ${L.startsIn(monthName(s.from))}` : ''))), el('span', { class: 'num' }, money(s.cents)));
+    }), el('button', { type: 'button', class: 'accent', on: () => subSheet() }, L.addSub)));
+}
+function subSheet(s) {
+  const [field, amount] = amountField(s?.cents), err = errorLine(), live = C.liveCats('expense'), now = C.today().slice(0, 7);
+  const name = el('input', { id: 'subname', maxlength: 80, autocomplete: 'off', placeholder: 'Netflix', value: s?.name || '' });
+  const day = el('select', { id: 'subday' }, Array.from({ length: 31 }, (_, i) => el('option', { value: i + 1 }, i + 1)));
+  day.value = s?.day || +C.today().slice(8);
+  // The first month can change only until the first expense has been added.
+  const from = !s?.made && el('select', { id: 'subfrom' }, [now, C.shiftMonth(now, 1)].map(m => el('option', { value: m }, cap(monthName(m)))));
+  if (from) from.value = s && s.from > now ? s.from : now;
+  let cat = s ? C.catOf(s).id : (live.find(c => c.id === 'subscriptions') || live[0]).id;
+  const save = () => {
+    const cents = C.parseAmount(amount.value), v = name.value.trim();
+    if (!cents) { err.textContent = L.badAmount(C.plainAmount(699)); amount.focus(); return; }
+    if (!v) { err.textContent = L.noName; name.focus(); return; }
+    attempt(err, async () => { await C.saveSub({ id: s?.id, name: v, cents, cat, day: +day.value, from: from ? from.value : s.from }); subsSheet(); navigator.storage?.persist?.(); });
+  };
+  show(s ? L.editSub : L.newSub, btn(L.back, subsSheet, 'link quiet'), btn(s ? L.save : L.add, save),
+    onSubmit(el('form', {}, field, err,
+      el('div', { class: 'card fields' }, el('label', {}, L.name, name), el('label', {}, L.dayOfMonth, day), from && el('label', {}, L.startMonth, from)),
+      catChips(live, cat, id => { cat = id; }),
+      s && btn(L.stopSub, () => attempt(err, async () => { const undo = await C.removeSub(s.id); close(); toast(L.subStopped, undo); }), 'btn red')), save));
+  if (!s) amount.focus();
 }
 
 function wealthSheet(fromSettings) {
@@ -375,9 +413,9 @@ document.addEventListener('visibilitychange', async () => {
     if (month === lastDay.slice(0, 7)) month = now.slice(0, 7);
     lastDay = now;
   }
-  if (!sheet.open && query === null) { try { await C.load(); } catch { return; } if (!sheet.open && query === null) render(); }
+  if (!sheet.open && query === null) { try { await C.load(); await C.addDue(); } catch { return; } if (!sheet.open && query === null) render(); }
 });
-try { await C.open(); render(); appear([...$('view').children], 0, 18); }
+try { await C.open(); await C.addDue().catch(() => {}); render(); appear([...$('view').children], 0, 18); }
 catch { $('add').hidden = true; $('view').replaceChildren(el('p', { class: 'empty' }, L.openFailed)); }
 if (navigator.serviceWorker) {
   // When an update has finished downloading, switch to it, unless something is being typed.

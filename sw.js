@@ -2,13 +2,13 @@
 // Made by make-sw.py: FILES holds the fingerprint of every file. An update is used only when all of them match;
 // otherwise the phone keeps its current version and tries again the next time the app opens.
 // Other apps can live on the same web address, so only touch caches starting with PREFIX.
-const PREFIX = 'expenses-', VERSION = 'd8ffa477fd', SHELL = PREFIX + VERSION;
+const PREFIX = 'expenses-', VERSION = '1616a4f895', SHELL = PREFIX + VERSION;
 const FILES = {
   './': 'cd7274d9afa6c487a171a1f4a946a7652f0bfd139b99e18e3b6974481b398b35',
-  'app.css': 'e433743564f674869c8a5d7ba025af1a67303239125c113087cd947b99d0e8ec',
-  'app.js': '61b7b6b68a2b73d9bef71c04affa7cd0b5cc3bdacc8c5486490cec9fab358057',
-  'core.js': '1599ba9a814a214292438cce7b58e809d8658baa17e2fa2a914abdb6eedfaaf5',
-  'lang.js': '91e366893ffe6b8eb1a822d274835eb6d15b5ed71e4c10948b9be78345212e16',
+  'app.css': '9eef172e129c250f72b6bcf005b1b8941efd20db11963ffa1b584bac91d0b57e',
+  'app.js': '257127699e7006b55bcb2729b601df9ec0c40354a0c9696857d95006ff523c87',
+  'core.js': '93cf9cf68406cb77c4175f9e6ede668096f7c6a3fda5e6bb7b291c50e90405b8',
+  'lang.js': '657b1c71a23ccd7fcf0bb923fd6eb9bb4bb808bbf540c8ea973a3bc5eb16d403',
   'icons.js': 'd97c1046b3f591c56537e86b89c011aa3d14e4e08b9c2c5c9c01902d9aed0f3b',
   'icon-180.png': '098d3217d94e790253d25fc22e220eb85dda6aed9297806f2ca55e162ed588bd',
   'icon-192.png': '1a2f881c0fcd3907402f8fe096102942f472c114ee5b5af3b47e11e74ce62e00',

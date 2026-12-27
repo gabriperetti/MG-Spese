@@ -12,7 +12,7 @@ small{color:var(--dim);font-size:13px;font-weight:400}
 .row{display:flex;gap:10px;align-items:center}
 #view{overflow-x:clip;max-width:620px;margin:auto;padding:calc(var(--top) + 14px) 16px calc(var(--bot) + 180px)}
 header{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:16px;min-height:44px}
-h1{font-size:32px;line-height:1.2;letter-spacing:-.02em}
+h1{font-size:clamp(26px,8.6vw,32px);line-height:1.2;letter-spacing:-.02em}
 header input{flex:1;min-width:0;height:44px;border:0;border-radius:12px;background:var(--fill);padding:0 14px}
 .round{width:44px;height:44px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-size:22px;line-height:1;flex:none}
 .link{color:var(--accent);font-weight:600;min-height:44px;padding:0 4px}.quiet{color:var(--dim);font-weight:400}
@@ -63,3 +63,4 @@ dialog:focus{outline:0}
 .split.long{align-items:flex-start}
 .chips .ic{width:20px;height:20px}
 .icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:8px;margin:0 0 20px}.icons button{aspect-ratio:1;border-radius:14px;background:var(--card);color:#d1d1d6;display:grid;place-items:center}.icons .ic{width:24px;height:24px}.icons [aria-pressed=true]{background:var(--ink);color:var(--on)}
+.subtotal{text-align:center}
