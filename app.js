@@ -1,0 +1,390 @@
+import * as C from './core.js';
+import { L } from './lang.js';
+import { ICONS, PICKER } from './icons.js';
+const { setting, money } = C;
+const $ = id => document.getElementById(id);
+/** Builds an element. Text is always added as text, never as HTML. */
+const el = (tag, props = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v; else if (k === 'on') n.addEventListener('click', v);
+    else if (k === 'value') n.value = v; else n.setAttribute(k, v === true ? '' : v);
+  }
+  n.append(...kids.flat().filter(x => x != null && x !== false));
+  return n;
+};
+const icon = name => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  s.setAttribute('viewBox', '0 0 256 256'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p);
+  return s;
+};
+// Categories saved before these icons existed hold an emoji or nothing: they take the default for that category, or a tag.
+const iconName = c => PICKER.includes(c?.icon) ? c.icon : C.DEFAULTS.find(d => d.id === c?.id)?.icon || 'tag';
+const TABS = [['overview', 'squares-four'], ['expense', 'arrow-line-down'], ['income', 'arrow-line-up']];
+const sheet = $('sheet');
+let month = C.today().slice(0, 7), query = null, form = null, lastDay = C.today(), tab = 'overview';
+
+// ---------- Shared pieces ----------
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const monthName = ym => C.dayDate(ym + '-01').toLocaleDateString(L.locale, { month: 'long', year: 'numeric' });
+const percent = (v, digits = 0, sign = 'auto') => new Intl.NumberFormat(L.locale, { style: 'percent', maximumFractionDigits: digits, minimumFractionDigits: digits, signDisplay: sign }).format(v);
+const badge = c => el('span', { class: 'badge', 'aria-hidden': 'true' }, icon(iconName(c)));
+const roundBtn = (label, on, child) => el('button', { class: 'round', type: 'button', 'aria-label': label, on }, child);
+function monthPicker() {
+  const now = C.today().slice(0, 7), name = cap(monthName(month)), go = by => () => { month = C.shiftMonth(month, by); render(); monthMotion(by); };
+  return el('div', { class: 'month' }, roundBtn(L.prevMonth, go(-1), icon('caret-left')),
+    el('button', { class: 'name', type: 'button', disabled: month === now, 'aria-label': month === now ? name : `${name}. ${L.goNow}`, on: () => { const by = month < now ? 1 : -1; month = now; render(); monthMotion(by); } }, name),
+    roundBtn(L.nextMonth, go(1), icon('caret-right')));
+}
+const DAY = 864e5;
+function notice() {
+  if (!C.entries.size) return;
+  const last = +setting.get('backupAt', 0), first = Math.min(...[...C.entries.values()].map(x => x.createdAt || Date.now()));
+  if (Date.now() < +setting.get('nagAfter', 0) || Date.now() - (last || first) < (last ? 30 : 7) * DAY) return;
+  return el('div', { class: 'card note' }, el('b', {}, L.backupTitle), last > 0 && el('p', {}, L.lastBackup(shortDate(last))),
+    el('div', { class: 'row' }, el('button', { class: 'link', type: 'button', on: () => doBackup() }, L.backupNow), el('button', { class: 'link quiet', type: 'button', on: () => { setting.set('nagAfter', Date.now() + 7 * DAY); render(); } }, L.later)));
+}
+const shortDate = t => new Date(t).toLocaleDateString(L.locale);
+
+// ---------- Overview ----------
+// Soft colours, one per category, shared by the pie and the expense and income histories. The first nine were picked to stay
+// clearly apart from each other, also for colour-blind eyes. The catch-all category is grey.
+const SOFT = ['#4f91ce', '#ec887c', '#37b7ac', '#fce5a2', '#c1628c', '#a1d08e', '#7e60b1', '#e3b9d3', '#a7ecf7', '#8fa3e8', '#f5b8a8'], GREY = '#7c7c82';
+const colorOf = c => {
+  const i = C.liveCats(C.kindOf(c)).findIndex(o => o.id === c.id);
+  return i < 0 || C.isFallback(c.id) ? GREY : SOFT[i] || `hsl(${i * 137 % 360} 45% 72%)`;
+};
+function pie(rows, colors, total) {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), at = f => [Math.sin(f * 2 * Math.PI) * 50, -Math.cos(f * 2 * Math.PI) * 50].map(v => v.toFixed(3)).join(' ');
+  svg.setAttribute('viewBox', '-51 -51 102 102'); svg.setAttribute('class', 'pie'); svg.setAttribute('aria-hidden', 'true');
+  svg.dataset.sig = month + rows.map(([c, cents]) => c.id + cents);
+  let from = 0;
+  for (const [c, cents] of rows) {
+    const p = document.createElementNS(ns, 'path'), to = from + cents / total;
+    p.setAttribute('d', rows.length === 1 ? 'M0 -50A50 50 0 1 1 0 50A50 50 0 1 1 0 -50Z' : `M0 0L${at(from)}A50 50 0 ${to - from > .5 ? 1 : 0} 1 ${at(to)}Z`);
+    p.setAttribute('fill', colors.get(c)); svg.append(p); from = to;
+  }
+  return svg;
+}
+function overviewPage() {
+  const o = C.overview(month), now = month === C.today().slice(0, 7), used = o.income ? o.spent / o.income : 0, over = o.income > 0 && o.spent > o.income;
+  const fill = el('i', { class: over ? 'over' : null }); fill.style.width = Math.min(100, used * 100) + '%'; fill.dataset.grow = 'in-out';
+  const flow = el('section', { class: 'card' },
+    el('div', { class: 'flow' }, el('span', {}, L.income), el('b', { class: 'num' }, money(o.income))),
+    el('div', { class: 'flow' }, el('span', {}, L.spent), el('b', { class: 'num' }, money(o.spent))),
+    el('div', { class: 'meter', role: 'progressbar', 'aria-label': L.barLabel, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.min(100, Math.round(used * 100)) }, fill),
+    o.income > 0 && el('div', { class: 'flow small' }, el('span', { class: 'dim' }, L.spentShare(percent(used))), el('span', { class: over ? 'red' : 'dim' }, over ? L.over(money(-o.saved)) : L.left(money(o.saved)))));
+  const stat = (label, value, cls) => el('div', {}, el('small', {}, label), el('span', { class: `num ${cls}` }, value));
+  const savings = el('section', { class: 'card savings' },
+    el('div', { class: 'pair' }, stat(now ? L.savedNow : L.savedThen, money(o.saved), 'big'),
+      C.start() && stat(L.growth, o.growth === null ? '–' : percent(o.growth, 2, 'exceptZero'), `mid ${['down', '', 'up'][Math.sign(Math.round(o.growth * 1e4)) + 1]}`)),
+    !C.start() && el('button', { class: 'cta', type: 'button', on: () => wealthSheet() }, L.setWealth),
+    o.before !== null && el('div', { class: 'pair wealth' }, stat(L.wealthBefore, money(o.before), ''), stat(L.wealthAfter, money(o.after), 'blue')));
+  const by = new Map();
+  for (const x of C.inMonth(month, 'expense')) { const c = C.catOf(x); by.set(c, (by.get(c) || 0) + x.cents); }
+  const rows = [...by].sort((a, b) => b[1] - a[1]), colors = new Map(rows.map(([c]) => [c, colorOf(c)]));
+  const cats = el('section', { class: 'card' }, el('h2', { class: 'title' }, L.byCategory),
+    rows.length ? el('div', { class: rows.length > 5 ? 'split long' : 'split' }, pie(rows, colors, o.spent), el('ul', { class: 'cats' }, rows.map(([c, cents]) => {
+      const dot = el('i'); dot.style.background = colors.get(c);
+      return el('li', {}, dot, el('div', {}, el('span', {}, c.name), el('small', { class: 'num' }, `${money(cents)} · ${cents / o.spent < .005 ? '<' + percent(.01) : percent(cents / o.spent)}`)));
+    }))) : el('p', { class: 'dim' }, L.nothingSpent(monthName(month))));
+  return [monthPicker(), flow, savings, cats];
+}
+
+// ---------- Expenses and Income ----------
+function dayName(s) {
+  const y = new Date(); y.setDate(y.getDate() - 1);
+  if (s === C.today()) return L.today;
+  if (s === C.ymd(y)) return L.yesterday;
+  const sameYear = s.slice(0, 4) === C.today().slice(0, 4);
+  return cap(C.dayDate(s).toLocaleDateString(L.locale, { weekday: 'short', day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' }));
+}
+const entry = x => {
+  const c = C.catOf(x), mark = badge(c);
+  if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
+  return el('button', { class: 'entry', type: 'button', 'data-id': x.id, on: () => entrySheet(C.kindOf(x), x) }, mark,
+    el('span', { class: 'what' }, x.note || c.name, x.note && el('small', {}, c.name)), el('span', { class: 'num' }, money(x.cents)));
+};
+function days(list) {
+  const by = new Map();
+  for (const x of list) by.set(x.date, [...(by.get(x.date) || []), x]);
+  return [...by].map(([d, xs]) => el('section', {}, el('div', { class: 'dayhead' }, el('h2', {}, dayName(d)), el('span', { class: 'num' }, money(C.sum(xs)))), el('div', { class: 'card list' }, xs.map(entry))));
+}
+function listPage(kind) {
+  const list = C.inMonth(month, kind);
+  return [el('section', { class: 'card' }, monthPicker(), el('div', { class: `total num ${kind === 'income' ? 'green' : 'red'}` }, money(C.sum(list)))),
+    ...(list.length ? days(list) : [el('p', { class: 'empty' }, L.kinds[kind].empty(monthName(month)))])];
+}
+function results() {
+  const t = L.kinds[tab];
+  if (!query.trim()) return [];
+  const list = C.search(query, tab);
+  return list.length ? [el('p', { class: 'dim found' }, `${t.count(list.length)} · ${money(C.sum(list))}`), ...days(list)] : [el('p', { class: 'empty' }, t.none)];
+}
+
+// ---------- Page and bottom bar ----------
+function openTab(id) {
+  const at = i => TABS.findIndex(t => t[0] === i), by = Math.sign(at(id) - at(tab));
+  tab = id; query = null; grown = {}; render(); scrollTo(0, 0);
+  if (by) appear([...$('view').children].flatMap(n => n.tagName === 'HEADER' ? n.firstChild : n), by * 28);
+}
+
+// ---------- Motion ----------
+// Same soft curve as the movie app. Things glide in with a touch of blur; nothing moves if the phone asks for less motion.
+const EASE = 'cubic-bezier(.32,.72,0,1)', calm = matchMedia('(prefers-reduced-motion:reduce)');
+function appear(nodes, x = 0, y = 0) {
+  if (calm.matches) return;
+  nodes.slice(0, 10).forEach((n, i) => n.animate([{ opacity: 0, filter: 'blur(10px)', transform: `translate(${x}px,${y}px)` }, { opacity: 1, filter: 'blur(0)', transform: 'none' }], { duration: 420, delay: i * 35, easing: EASE, fill: 'backwards' }));
+}
+function monthMotion(by) {
+  const v = $('view');
+  appear([...v.querySelectorAll('.month .name,.total'), ...[...v.children].filter(n => n.tagName !== 'HEADER' && !n.matches('.month,.note') && !n.querySelector('.month'))], by * 28);
+}
+/** Bars grow from where they last were, so the main one visibly fills as you spend. */
+let grown = {};
+function growBars() {
+  const next = {};
+  for (const b of document.querySelectorAll('[data-grow]')) {
+    const k = b.dataset.grow, w = next[k] = b.style.width, was = grown[k] || '0%';
+    if (was !== w && !calm.matches) b.animate([{ width: was }, { width: w }], { duration: 800, easing: EASE });
+  }
+  const chart = document.querySelector('.pie');
+  if (chart && (next.pie = chart.dataset.sig) !== grown.pie && !calm.matches) chart.animate([{ transform: 'rotate(-120deg) scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 700, easing: EASE });
+  grown = next;
+}
+function drawTabs() {
+  const bar = $('tabs');
+  if (!bar.childElementCount) bar.append(...TABS.map(([id, d]) => el('button', { type: 'button', 'data-tab': id, on: () => openTab(id) }, icon(d), L.tabs[id])));
+  bar.style.setProperty('--i', TABS.findIndex(t => t[0] === tab));
+  for (const b of bar.children) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  $('add').setAttribute('aria-label', L.kinds[tab === 'income' ? 'income' : 'expense'].addLabel);
+}
+function render() {
+  drawTabs();
+  if (query !== null) {
+    const out = el('div', { id: 'results' }, results());
+    const input = el('input', { type: 'search', 'aria-label': L.search, placeholder: L.search, autocomplete: 'off', value: query });
+    input.addEventListener('input', () => { query = input.value; out.replaceChildren(...results()); });
+    $('view').replaceChildren(el('header', {}, input, el('button', { class: 'link', type: 'button', on: () => { query = null; render(); } }, L.done)), out);
+    return input;
+  }
+  const note = notice();
+  $('view').replaceChildren(
+    el('header', {}, el('h1', {}, L.tabs[tab]), el('div', { class: 'row' },
+      tab !== 'overview' && roundBtn(L.search, () => { query = ''; render().focus(); }, icon('magnifying-glass')),
+      tab === 'overview' && roundBtn(L.backupSheet, backupSheet, icon('export')),
+      roundBtn(L.settings, settings, icon('sliders-horizontal')))),
+    ...(note ? [note] : []), ...(tab === 'overview' ? overviewPage() : listPage(tab)));
+  growBars();
+}
+
+// ---------- Messages ----------
+let toastTimer;
+function toast(text, undo) {
+  clearTimeout(toastTimer);
+  const t = $('toast');
+  t.replaceChildren(text, ...(undo ? [el('button', { type: 'button', on: async () => { t.className = ''; try { await undo(); } catch { toast(L.undoFailed); } render(); } }, L.undo)] : []));
+  t.className = 'on'; toastTimer = setTimeout(() => { t.className = ''; }, undo ? 6000 : 3000);
+}
+
+// ---------- Sheets ----------
+function show(title, left, right, ...body) {
+  sheet.replaceChildren(el('div', { class: 'bar' }, left, el('h2', {}, title), right || el('span')), el('div', { class: 'body' }, body.filter(Boolean)));
+  if (!sheet.open) { sheet.tabIndex = -1; sheet.showModal(); sheet.focus(); } else appear([sheet.lastChild], 0, 10);
+  sheet.scrollTop = 0;
+}
+const btn = (text, on, cls = 'link') => el('button', { class: cls, type: 'button', on }, text);
+const closed = () => { form = null; sheet.replaceChildren(); render(); };
+const close = () => { sheet.close(); closed(); };
+// The browser reports closing late, so this only handles Esc; by then a new sheet may already be open.
+sheet.addEventListener('close', () => { if (!sheet.open && sheet.childElementCount) closed(); });
+const errorLine = () => el('p', { class: 'err', role: 'alert' });
+const onSubmit = (f, save) => { f.append(el('button', { type: 'submit', hidden: true })); f.addEventListener('submit', e => { e.preventDefault(); save(); }); return f; };
+/** Runs a save once at a time and shows a failure in the sheet. */
+let busy = false;
+async function attempt(err, work) {
+  if (busy) return; busy = true; err.textContent = '';
+  try { await work(); } catch { err.textContent = L.saveFailed; } finally { busy = false; }
+}
+function amountField(cents) {
+  const symbol = new Intl.NumberFormat(L.locale, { style: 'currency', currency: C.currency() }).formatToParts(0).find(p => p.type === 'currency').value;
+  const input = el('input', { id: 'amount', inputmode: 'decimal', autocomplete: 'off', placeholder: C.plainAmount(0), 'aria-label': L.amount, value: cents ? C.plainAmount(cents) : '' });
+  // Long amounts shrink so they always fit.
+  const fit = () => { input.style.fontSize = input.value.length > 8 ? '32px' : ''; };
+  input.addEventListener('input', fit); fit();
+  return [el('label', { class: 'amount' }, el('span', {}, symbol), input), input];
+}
+
+function entrySheet(kind, x) {
+  const t = L.kinds[kind], [field, amount] = amountField(x?.cents);
+  const note = el('input', { id: 'note', maxlength: 80, autocomplete: 'off', placeholder: L.optional, value: x?.note || '' });
+  const date = el('input', { id: 'date', type: 'date', value: x?.date || C.today() });
+  const err = errorLine(), lastKey = kind === 'income' ? 'lastIncomeCat' : 'lastCat';
+  const live = C.liveCats(kind), recent = setting.get(lastKey);
+  let cat = x ? C.catOf(x).id : live.some(c => c.id === recent) ? recent : live[0].id;
+  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': L.category }, live.map(c => {
+    const b = el('button', { type: 'button', 'aria-pressed': String(c.id === cat), on: () => { cat = c.id; for (const o of chips.children) o.setAttribute('aria-pressed', String(o === b)); } }, icon(iconName(c)), c.name);
+    return b;
+  }));
+  const save = () => {
+    const cents = C.parseAmount(amount.value);
+    if (!cents) { err.textContent = L.badAmount(C.plainAmount(1250)); amount.focus(); return; }
+    if (!date.value) { err.textContent = L.badDate; return; }
+    attempt(err, async () => {
+      const s = await C.saveEntry(kind, { id: x?.id, cents, cat, note: note.value.trim(), date: date.value });
+      if (!x) setting.set(lastKey, cat);
+      month = s.date.slice(0, 7); close();
+      const row = document.querySelector(`[data-id="${s.id}"]`); if (row) appear([row], 0, 14);
+      toast(x ? L.saved : L.added(money(cents)), x ? () => C.putBack(x) : () => C.removeEntry(s.id));
+      navigator.storage?.persist?.();
+    });
+  };
+  const f = onSubmit(el('form', {}, field, err, chips,
+    el('div', { class: 'card fields' }, el('label', {}, L.note, note), el('label', {}, L.date, date)),
+    x && btn(t.remove, () => attempt(err, async () => { await C.removeEntry(x.id); close(); toast(t.removed, () => C.putBack(x)); }), 'btn red')), save);
+  show(x ? t.edit : t.new, btn(L.cancel, close, 'link quiet'), btn(x ? L.save : L.add, save), f);
+  form = x ? null : date;
+  if (!x) amount.focus();
+}
+
+function wealthSheet(fromSettings) {
+  const s = C.start(), [field, amount] = amountField(s?.cents), err = errorLine(), leave = fromSettings ? settings : close;
+  // A list of months: the iPhone's own month field can't be relied on everywhere.
+  const now = C.today().slice(0, 7), options = Array.from({ length: 36 }, (_, i) => C.shiftMonth(now, -i));
+  if (s && !options.includes(s.month)) options.push(s.month);
+  const pick = el('select', { id: 'wealthmonth' }, options.map(m => el('option', { value: m }, cap(monthName(m)))));
+  pick.value = s?.month || (month <= now && options.includes(month) ? month : now);
+  const store = (cents, m) => { try { C.setStart(cents, m); } catch { err.textContent = L.saveFailed; return; } leave(); if (!fromSettings && cents) toast(L.wealthSaved); };
+  const save = () => {
+    const cents = C.parseAmount(amount.value);
+    if (!cents) { err.textContent = L.badAmount(C.plainAmount(1000000)); amount.focus(); return; }
+    store(cents, pick.value);
+  };
+  show(L.wealthTitle, btn(fromSettings ? L.back : L.cancel, leave, 'link quiet'), btn(L.save, save),
+    onSubmit(el('form', {}, field, err, el('div', { class: 'card fields' }, el('label', {}, L.wealthMonth, pick)), s && btn(L.wealthRemove, () => store(null), 'btn red')), save));
+  if (!s) amount.focus();
+}
+
+function restorePicker(err) {
+  const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  file.addEventListener('change', async () => {
+    if (!file.files[0]) return;
+    err.textContent = '';
+    try { const r = await C.restore(await file.files[0].text()); close(); toast(L.restored(r.added, r.updated, r.skipped)); }
+    catch (e) { err.textContent = e instanceof DOMException ? L.restoreFailed : e.message; }
+    file.value = '';
+  });
+  return file;
+}
+function settings() {
+  const last = +setting.get('backupAt', 0), err = errorLine(), s = C.start();
+  const cur = el('select', {}, C.CURRENCIES.map(c => el('option', { value: c }, c)));
+  cur.value = C.currency(); cur.addEventListener('change', () => { setting.set('currency', cur.value); settings(); });
+  const file = restorePicker(err);
+  const line = (text, on, value = '›') => el('button', { type: 'button', on }, text, el('span', { class: 'dim num' }, value));
+  const catList = kind => [el('h3', {}, L.kinds[kind].cats), el('div', { class: 'card list set' },
+    C.liveCats(kind).map(c => el('button', { type: 'button', on: () => catSheet(kind, c) }, badge(c), el('span', { class: 'what' }, c.name), el('span', { class: 'dim' }, '›'))),
+    el('button', { type: 'button', class: 'accent', on: () => catSheet(kind) }, L.addCat))];
+  show(L.settings, el('span'), btn(L.done, close), err,
+    el('h3', {}, L.wealth), el('div', { class: 'card list set' }, line(L.wealthTitle, () => wealthSheet(true), s ? money(s.cents) : L.notSet)),
+    ...catList('expense'), ...catList('income'),
+    el('h3', {}, L.data),
+    el('div', { class: 'card list set' }, line(L.backup, () => doBackup()), line(L.restore, () => file.click()), el('label', {}, L.currency, cur)),
+    el('p', { class: 'dim help' }, L.dataNote(C.entries.size, last && shortDate(last))), file);
+}
+function catSheet(kind, c) {
+  const name = el('input', { id: 'catname', maxlength: 30, autocomplete: 'off', placeholder: L.name, 'aria-label': L.catName, value: c?.name || '' });
+  const err = errorLine();
+  let chosen = iconName(c);
+  const grid = el('div', { class: 'icons', role: 'group', 'aria-label': L.icon }, PICKER.map(k => {
+    const b = el('button', { type: 'button', 'aria-label': k.replaceAll('-', ' '), 'aria-pressed': String(k === chosen), on: () => { chosen = k; for (const o of grid.children) o.setAttribute('aria-pressed', String(o === b)); } }, icon(k));
+    return b;
+  }));
+  const save = () => {
+    const v = name.value.trim();
+    if (!v) { err.textContent = L.noName; return; }
+    if (C.nameTaken(kind, v, c?.id)) { err.textContent = L.nameTaken; return; }
+    attempt(err, async () => { await C.saveCat(kind, c?.id, v, chosen); settings(); });
+  };
+  const n = c ? C.usedBy(c.id).length : 0;
+  const del = c && !C.isFallback(c.id) && btn(L.removeCat, () => {
+    if (n && !del.dataset.sure) { del.dataset.sure = 1; del.textContent = L.moveAndRemove(L.kinds[kind].count(n), C.fallbackCat(kind).name); return; }
+    attempt(err, async () => { await C.removeCat(c.id); settings(); });
+  }, 'btn red');
+  show(c ? L.editCat : L.newCat, btn(L.back, settings, 'link quiet'), btn(L.save, save),
+    onSubmit(el('form', {}, el('div', { class: 'card fields' }, el('label', {}, L.name, name)), err, grid, del), save));
+  if (!c) name.focus();
+}
+
+// ---------- Files ----------
+/** Share sheet on the phone, download on a computer. Returns false if cancelled. */
+async function give(content, name, type) {
+  const file = new File([content], name, { type });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name === 'AbortError') return false; throw e; }
+  }
+  const url = URL.createObjectURL(file), a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 6e4);
+  return true;
+}
+/** `list` and `period` are given for a backup of part of the entries, which doesn't count as a full backup. */
+async function doBackup(list, period) {
+  try {
+    if (!await give(C.backup(list), `${L.fileName} Backup ${period || C.today()}.json`, 'application/json')) return;
+    if (!period) setting.set('backupAt', Date.now()); if (sheet.open) close(); else render(); toast(L.backupDone);
+  } catch { if (sheet.open) close(); toast(L.backupFailed); }
+}
+function backupSheet() {
+  const err = errorLine(), info = el('p', { class: 'dim help' }), now = C.today().slice(0, 7), all = [...C.entries.values()].map(x => x.date).sort();
+  const end = ym => { const d = C.dayDate(C.shiftMonth(ym, 1) + '-01'); d.setDate(0); return C.ymd(d); };
+  const from = el('input', { id: 'from', type: 'date' }), to = el('input', { id: 'to', type: 'date' });
+  const periods = [[L.all, all[0] || C.today(), all.at(-1) || C.today()], [cap(monthName(month)), month + '-01', end(month)], [L.last3, C.shiftMonth(now, -2) + '-01', end(now)], [L.thisYear, now.slice(0, 4) + '-01-01', now.slice(0, 4) + '-12-31']];
+  const chips = el('div', { class: 'chips', role: 'group', 'aria-label': L.period }, periods.map(([name, a, b], i) => el('button', { type: 'button', on: () => pick(i, a, b) }, name)));
+  const refresh = () => {
+    err.textContent = '';
+    const list = from.value && to.value ? C.between(from.value, to.value) : [], of = kind => money(C.sum(list.filter(x => C.kindOf(x) === kind)));
+    info.textContent = L.found(list.length, of('income'), of('expense'));
+  };
+  const pick = (i, a, b) => { from.value = a; to.value = b; [...chips.children].forEach((c, k) => c.setAttribute('aria-pressed', String(k === i))); refresh(); };
+  for (const d of [from, to]) d.addEventListener('change', () => { for (const c of chips.children) c.setAttribute('aria-pressed', 'false'); refresh(); });
+  const make = async () => {
+    if (busy) return;
+    if (!from.value || !to.value) { err.textContent = L.badDate; return; }
+    if (from.value > to.value) { err.textContent = L.badPeriod; return; }
+    const list = C.between(from.value, to.value);
+    if (!list.length) { err.textContent = L.emptyPeriod; return; }
+    busy = true; err.textContent = '';
+    try { await doBackup(list, list.length < C.entries.size && `${from.value} - ${to.value}`); } finally { busy = false; }
+  };
+  const file = restorePicker(err);
+  show(L.backupSheet, btn(L.cancel, close, 'link quiet'), btn(L.create, make), err, chips,
+    el('div', { class: 'card fields' }, el('label', {}, L.from, from), el('label', {}, L.to, to)), info, btn(L.importBtn, () => file.click(), 'btn accent'), file);
+  pick(0, periods[0][1], periods[0][2]);
+}
+
+// ---------- Start ----------
+$('add').replaceChildren(icon('plus'));
+$('add').addEventListener('click', () => entrySheet(tab === 'income' ? 'income' : 'expense'));
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) return;
+  // Left open overnight: move to the new day, unless a different one was chosen.
+  const now = C.today();
+  if (now !== lastDay) {
+    if (form?.value === lastDay) form.value = now;
+    if (month === lastDay.slice(0, 7)) month = now.slice(0, 7);
+    lastDay = now;
+  }
+  if (!sheet.open && query === null) { try { await C.load(); } catch { return; } if (!sheet.open && query === null) render(); }
+});
+try { await C.open(); render(); appear([...$('view').children], 0, 18); }
+catch { $('add').hidden = true; $('view').replaceChildren(el('p', { class: 'empty' }, L.openFailed)); }
+if (navigator.serviceWorker) {
+  // When an update has finished downloading, switch to it, unless something is being typed.
+  let running = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (running && !sheet.open && query === null) location.reload();
+    running = navigator.serviceWorker.controller;
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+}
