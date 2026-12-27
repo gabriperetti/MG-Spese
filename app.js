@@ -21,7 +21,7 @@ const icon = name => {
 };
 // Categories saved before these icons existed hold an emoji or nothing: they take the default for that category, or a tag.
 const iconName = c => PICKER.includes(c?.icon) ? c.icon : C.DEFAULTS.find(d => d.id === c?.id)?.icon || 'tag';
-const TABS = [['overview', 'squares-four'], ['expense', 'arrow-line-down'], ['income', 'arrow-line-up']];
+const TABS = [['overview', 'squares-four'], ['expense', 'arrow-line-up'], ['income', 'arrow-line-down']];
 const sheet = $('sheet');
 let month = C.today().slice(0, 7), query = null, form = null, lastDay = C.today(), tab = 'overview';
 
