@@ -23,7 +23,7 @@ const icon = name => {
 const iconName = c => PICKER.includes(c?.icon) ? c.icon : C.DEFAULTS.find(d => d.id === c?.id)?.icon || 'tag';
 const TABS = [['overview', 'squares-four'], ['expense', 'arrow-line-up'], ['income', 'arrow-line-down']];
 const sheet = $('sheet');
-let month = C.today().slice(0, 7), query = null, form = null, lastDay = C.today(), tab = 'overview';
+let month = C.today().slice(0, 7), query = null, only = null, form = null, lastDay = C.today(), tab = 'overview';
 
 // ---------- Shared pieces ----------
 const cap = s => s[0].toUpperCase() + s.slice(1);
@@ -118,15 +118,15 @@ function listPage(kind) {
 }
 function results() {
   const t = L.kinds[tab];
-  if (!query.trim()) return [];
-  const list = C.search(query, tab);
+  if (!query.trim() && !only) return [];
+  const list = C.search(query, tab).filter(x => !only || C.catOf(x).id === only);
   return list.length ? [el('p', { class: 'dim found' }, `${t.count(list.length)} · ${money(C.sum(list))}`), ...days(list)] : [el('p', { class: 'empty' }, t.none)];
 }
 
 // ---------- Page and bottom bar ----------
 function openTab(id) {
   const at = i => TABS.findIndex(t => t[0] === i), by = Math.sign(at(id) - at(tab));
-  tab = id; query = null; grown = {}; render(); scrollTo(0, 0);
+  tab = id; query = only = null; grown = {}; render(); scrollTo(0, 0);
   if (by) appear([...$('view').children].flatMap(n => n.tagName === 'HEADER' ? n.firstChild : n), by * 28);
 }
 
@@ -163,10 +163,17 @@ function drawTabs() {
 function render() {
   drawTabs();
   if (query !== null) {
+    const has = new Set(C.search('', tab).map(x => C.catOf(x).id)), used = C.liveCats(tab).filter(c => has.has(c.id));
+    if (!has.has(only)) only = null;
     const out = el('div', { id: 'results' }, results());
     const input = el('input', { type: 'search', 'aria-label': L.search, placeholder: L.search, autocomplete: 'off', value: query });
     input.addEventListener('input', () => { query = input.value; out.replaceChildren(...results()); });
-    $('view').replaceChildren(el('header', {}, input, el('button', { class: 'link', type: 'button', on: () => { query = null; render(); } }, L.done)), out);
+    // Only categories that have something in them. Tapping the chosen one again removes the filter.
+    const tags = catChips(used, only, id => { only = only === id ? null : id; input.blur(); out.replaceChildren(...results()); appear([...out.children], 0, 10); return !!only; });
+    tags.classList.add('filter');
+    $('view').replaceChildren(el('header', {}, input, el('button', { class: 'link', type: 'button', on: () => { query = only = null; render(); } }, L.done)), ...(used.length ? [tags] : []), out);
+    const chosen = tags.querySelector('[aria-pressed=true]');
+    if (chosen) tags.scrollLeft = chosen.offsetLeft - (tags.clientWidth - chosen.offsetWidth) / 2;
     return input;
   }
   const note = notice();
@@ -220,7 +227,7 @@ function amountField(cents) {
 
 function catChips(list, chosen, pick) {
   const chips = el('div', { class: 'chips', role: 'group', 'aria-label': L.category }, list.map(c => {
-    const b = el('button', { type: 'button', 'aria-pressed': String(c.id === chosen), on: () => { pick(c.id); for (const o of chips.children) o.setAttribute('aria-pressed', String(o === b)); } }, icon(iconName(c)), c.name);
+    const b = el('button', { type: 'button', 'aria-pressed': String(c.id === chosen), on: () => { const on = pick(c.id) !== false; for (const o of chips.children) o.setAttribute('aria-pressed', String(on && o === b)); } }, icon(iconName(c)), c.name);
     return b;
   }));
   return chips;
