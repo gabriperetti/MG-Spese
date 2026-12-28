@@ -18,6 +18,10 @@ export const L = {
   // Trends
   trends: 'Andamento', noTrends: 'Ancora nessun dato da mostrare.', pace: 'Ritmo del mese', paceLine: (by, m) => `${by ? `entro il ${by} · ` : ''}di solito ${m}`, soFar: 'finora', wholeMonth: 'nel mese', thisMonth: 'Questo mese', forecast: 'Previsione', typical: 'Di solito',
   savedOver: 'Risparmi nel tempo', onAverage: 'al mese in media', savedIn: (m, k) => `${m} risparmiati in ${months(k)}`, lostIn: (m, k) => `${m} spesi oltre le entrate in ${months(k)}`, inProgress: 'Mese ancora in corso',
+  // Money to get back
+  toGetBack: 'Da riavere', backFrom: 'Da chi', received: 'Ricevuto', totalOwed: 'Totale', nobody: 'Senza nome', ofTotal: m => `su ${m}`, gotSome: m => `${m} già ricevuti`, amountGot: 'Importo ricevuto', whichIncome: 'Quale entrata è?', addRefund: 'Aggiungi ai rimborsi', gotBack: m => `Ricevuti: ${m}`, badBack: m => `Inserisci un importo da riavere fino a ${m}.`,
+  // Year in review
+  yourYear: y => `Il tuo ${y}`, yearTitle: 'Il tuo anno', soFarYear: y => `${y} finora`, prevYear: 'Anno precedente', nextYear: 'Anno successivo', monthsOf: k => `${n(k, 'mese', 'mesi')} su 12`, savedYear: 'Risparmiati', earned: 'Entrate', spentYear: 'Uscite', byMonth: 'Mese per mese', best: 'Migliore', worst: 'Più difficile', topCats: 'Categorie principali', mostVisited: 'I più visitati', times: k => n(k, 'volta', 'volte'), biggest: 'Spesa più grande', perDay: 'Media al giorno',
   // Total savings
   wealth: 'Patrimonio', wealthTitle: 'Patrimonio iniziale', wealthMonth: "All'inizio di", wealthRemove: 'Rimuovi patrimonio', notSet: 'Non impostato', wealthSaved: 'Patrimonio salvato',
   // Entries

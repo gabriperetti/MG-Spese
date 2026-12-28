@@ -73,7 +73,7 @@ export function search(q, kind) {
   const norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const words = norm(q).split(/\s+/).filter(Boolean);
   return [...entries.values()].filter(x => kindOf(x) === kind).filter(x => {
-    const hay = norm(`${x.note} ${catOf(x).name} ${plainAmount(x.cents, '.')} ${plainAmount(x.cents, ',')}`);
+    const hay = norm(`${x.note} ${x.back?.from || ''} ${catOf(x).name} ${plainAmount(x.cents, '.')} ${plainAmount(x.cents, ',')}`);
     return words.every(w => hay.includes(w));
   }).sort(newestFirst);
 }
@@ -97,6 +97,38 @@ export function overview(ym) {
   return { income, spent, saved, before, after: before === null ? null : before + saved, growth: before > 0 ? saved / before : null };
 }
 
+// ---------- Money to get back ----------
+// An expense may hold back: {cents, from, links: [{id, cents}]}. Each link is an income that paid some of it back; if that
+// income is deleted, the money is owed again.
+const got = x => (x.back?.links || []).reduce((s, l) => s + (entries.has(l.id) ? l.cents : 0), 0);
+export const owed = x => x.back ? Math.max(0, x.back.cents - got(x)) : 0;
+/** What an expense really costs: the part to get back is left out. */
+export const net = x => x.cents - (x.back?.cents || 0);
+const netSum = list => list.reduce((s, x) => s + net(x), 0);
+/** Everything still owed, the oldest first. */
+export const allOwed = () => [...entries.values()].filter(x => owed(x) > 0).sort((a, b) => newestFirst(b, a));
+/** Names used before, the latest first. */
+export const people = () => [...new Set([...entries.values()].filter(x => x.back?.from).sort((a, b) => b.updatedAt - a.updatedAt).map(x => x.back.from))].slice(0, 6);
+/** Incomes that could be this money: the same amount, or the person's name in the text. `free` is what no other expense uses. */
+export function paidBy(x, cents) {
+  const used = new Map(), name = plain(x.back.from);
+  for (const e of entries.values()) for (const l of e.back?.links || []) used.set(l.id, (used.get(l.id) || 0) + l.cents);
+  return [...entries.values()].filter(e => kindOf(e) === 'income' && e.date >= x.date).map(e => ({ e, free: e.cents - (used.get(e.id) || 0) }))
+    .filter(({ e, free }) => free > 0 && (free === cents || (name.length > 2 && ` ${plain(e.note)} `.includes(` ${name} `))))
+    .sort((a, b) => (b.free === cents) - (a.free === cents) || newestFirst(b.e, a.e)).slice(0, 3);
+}
+/** Marks money as received: from an income already here, or from a new one added under refunds. Returns an undo. */
+export async function receive(x, { income, free, cents, note }) {
+  const t = Date.now(), fresh = income ? null : { id: crypto.randomUUID(), cents, cat: catOf({ cat: 'refunds', type: 'income' }).id, note: note.slice(0, 80), date: today(), createdAt: t, updatedAt: t, type: 'income' };
+  const link = { id: (income || fresh).id, cents: Math.min(owed(x), income ? free : cents) }, links = x.back.links.filter(l => entries.has(l.id));
+  await commit({ put: [{ ...x, back: { ...x.back, links: [...links, link] }, updatedAt: t }, ...(fresh ? [fresh] : [])] });
+  return () => commit({ put: [x], del: fresh ? [fresh.id] : [] });
+}
+function okBack(b, cents) {
+  if (!Number.isInteger(b?.cents) || b.cents <= 0) return null;
+  return { cents: Math.min(b.cents, cents), from: str(b.from, 40), links: (Array.isArray(b.links) ? b.links : []).filter(l => okId(l?.id) && Number.isInteger(l.cents) && l.cents > 0).slice(0, 50).map(l => ({ id: l.id, cents: l.cents })) };
+}
+
 // ---------- Compared to usual ----------
 const byHand = x => !/-\d{4}-\d{2}$/.test(x.id); // subscriptions add themselves, so they don't show that a month was filled in
 const euros = cents => Math.round(cents / 100) * 100;
@@ -109,7 +141,7 @@ export function usual(ym) {
   if (ym > now.slice(0, 7)) return null;
   const months = Array.from({ length: 6 }, (_, i) => {
     const m = shiftMonth(ym, i - 5), all = inMonth(m, 'expense'), by = new Map(), list = all.filter(x => +x.date.slice(8) <= day);
-    for (const x of list) { const c = catOf(x); by.set(c, (by.get(c) || 0) + x.cents); }
+    for (const x of list) if (net(x)) { const c = catOf(x); by.set(c, (by.get(c) || 0) + net(x)); }
     return { ym: m, filled: all.some(byHand), list, by };
   });
   const last = months[5], base = months.slice(2, 5).filter(m => m.filled);
@@ -117,7 +149,7 @@ export function usual(ym) {
   const compare = of => { const spent = euros(of(last)), avg = euros(base.reduce((s, m) => s + of(m), 0) / base.length); return { spent, avg, diff: spent - avg }; };
   const cats = [...new Set([last, ...base].flatMap(m => [...m.by.keys()]))].map(c => ({ c, ...compare(m => m.by.get(c) || 0) }))
     .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff) || b.spent - a.spent);
-  return { day: day < 31 ? day : null, months, base: base.map(m => m.ym), total: compare(m => sum(m.list)), cats };
+  return { day: day < 31 ? day : null, months, base: base.map(m => m.ym), total: compare(m => netSum(m.list)), cats };
 }
 
 // ---------- Trends ----------
@@ -127,12 +159,12 @@ export function usual(ym) {
  */
 export function pace(ym) {
   const [y, m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate(), now = today(), open = ym === now.slice(0, 7) && +now.slice(8) < last, day = open ? +now.slice(8) : last;
-  const u = usual(ym), upTo = (list, d) => sum(list.filter(x => +x.date.slice(8) <= d)), all = inMonth(ym, 'expense'), line = (n, at) => Array.from({ length: n + 1 }, (_, d) => at(d));
+  const u = usual(ym), upTo = (list, d) => netSum(list.filter(x => +x.date.slice(8) <= d)), all = inMonth(ym, 'expense'), line = (n, at) => Array.from({ length: n + 1 }, (_, d) => at(d));
   const spent = upTo(all, day), own = line(day, d => upTo(all, d));
   if (!u) return { open, day, last, spent, own, usual: null };
-  const base = u.base.map(b => inMonth(b, 'expense')), usually = line(last, d => d === last ? base.reduce((s, l) => s + sum(l), 0) / base.length : base.reduce((s, l) => s + upTo(l, d), 0) / base.length);
+  const base = u.base.map(b => inMonth(b, 'expense')), usually = line(last, d => d === last ? base.reduce((s, l) => s + netSum(l), 0) / base.length : base.reduce((s, l) => s + upTo(l, d), 0) / base.length);
   // Subscriptions still due this month are already saved with their date, so the estimate is never below them.
-  const total = euros(spent + Math.max(usually[last] - usually[day], sum(all) - spent)), avg = euros(usually[last]);
+  const total = euros(spent + Math.max(usually[last] - usually[day], netSum(all) - spent)), avg = euros(usually[last]);
   return { open, day, last, spent, own, usual: usually, total, avg, diff: total - avg };
 }
 /** What was saved in each of the six months up to this one. The average leaves out the month in progress. */
@@ -143,6 +175,32 @@ export function savedOver(ym) {
   });
   const filled = months.filter(m => m.filled), done = filled.filter(m => !m.open), total = list => list.reduce((s, m) => s + m.saved, 0);
   return filled.length ? { months, count: filled.length, total: euros(total(filled)), average: done.length ? euros(total(done) / done.length) : null } : null;
+}
+
+// ---------- Year in review ----------
+export const firstYear = () => [...entries.values()].reduce((y, x) => Math.min(y, +x.date.slice(0, 4)), +today().slice(0, 4));
+/** A whole year, from the months that were filled in. Null when there are none. */
+export function yearOf(y) {
+  const now = today(), all = [], months = Array.from({ length: 12 }, (_, i) => {
+    const ym = `${y}-${p2(i + 1)}`, open = ym === now.slice(0, 7), income = ym > now ? [] : inMonth(ym, 'income'), spent = ym > now.slice(0, 7) ? [] : inMonth(ym, 'expense'), filled = [...income, ...spent].some(byHand);
+    if (filled) all.push(...spent);
+    return { ym, open, filled, earned: filled ? sum(income) : 0, spent: filled ? sum(spent) : 0, days: open ? +now.slice(8) : new Date(y, i + 1, 0).getDate() };
+  }).map(m => ({ ...m, saved: m.earned - m.spent }));
+  const filled = months.filter(m => m.filled), add = k => filled.reduce((s, m) => s + m[k], 0);
+  if (!filled.length) return null;
+  const done = filled.filter(m => !m.open).sort((a, b) => b.saved - a.saved), cats = new Map(), shops = new Map(), isSub = x => !byHand(x) || catOf(x).id === 'subscriptions';
+  for (const x of all) {
+    cats.set(catOf(x), (cats.get(catOf(x)) || 0) + x.cents);
+    if (!x.note || isSub(x)) continue;
+    const k = plain(x.note), s = shops.get(k) || { name: x.note, times: 0, cents: 0 };
+    s.times++; s.cents += x.cents; shops.set(k, s);
+  }
+  return {
+    months, count: filled.length, earned: add('earned'), spent: add('spent'), saved: add('saved'), perDay: add('spent') / add('days'),
+    best: done.length > 1 ? done[0] : null, worst: done.length > 1 ? done.at(-1) : null,
+    cats: [...cats].sort((a, b) => b[1] - a[1]).slice(0, 5), shops: [...shops.values()].filter(s => s.times > 1).sort((a, b) => b.times - a.times || b.cents - a.cents).slice(0, 3),
+    biggest: all.reduce((a, x) => !a || x.cents > a.cents ? x : a, null), subs: sum(all.filter(isSub)),
+  };
 }
 
 // ---------- Storage (IndexedDB) ----------
@@ -169,8 +227,8 @@ export async function open() {
   };
   db = await asked(r);
   await load();
-  // Imported before these shops had their own name.
-  const names = { 'Tap & Go Torino': 'GTT Tap & Go Torino', 'Ouvert Di Perl': 'Ouvert - Noleggio attrezzatura' };
+  // Imported before these shops had their current name.
+  const names = { 'Tap & Go Torino': 'GTT Tap & Go Torino', GTT: 'GTT Tap & Go Torino', 'Ouvert Di Perl': 'Ouvert - Noleggio attrezzatura' };
   const old = [...entries.values()].filter(x => x.id.startsWith('bank-') && Object.hasOwn(names, x.note));
   if (old.length) await commit({ put: old.map(x => ({ ...x, note: names[x.note], updatedAt: Date.now() })) }).catch(() => {});
 }
@@ -185,9 +243,9 @@ export async function load() {
 }
 
 // ---------- Changes ----------
-export async function saveEntry(kind, { id, cents, cat, note, date }) {
+export async function saveEntry(kind, { id, cents, cat, note, date, back }) {
   const old = entries.get(id), t = Date.now();
-  const x = { id: id || crypto.randomUUID(), cents, cat, note, date, createdAt: old?.createdAt || t, updatedAt: t, ...(kind === 'income' && { type: 'income' }) };
+  const x = { id: id || crypto.randomUUID(), cents, cat, note, date, createdAt: old?.createdAt || t, updatedAt: t, ...(kind === 'income' && { type: 'income' }), ...(back && { back: { ...back, links: old?.back?.links || [] } }) };
   await commit({ put: [x] });
   return x;
 }
@@ -318,7 +376,7 @@ function bankCents(v) {
 }
 // Shops the bank writes in a messy way or puts in an odd category: [what to look for, name to show, category].
 const SHOPS = [
-  [/^lime\*/, 'Lime', 'transport'], [/gtt\.to\.it|^gtt spa/, 'GTT', 'transport'], [/^tap ?& ?go torino/, 'GTT Tap & Go Torino', 'transport'], [/tap ?& ?go|\batac\b|trenitalia|\bitalo\b|\btrenord\b/, '', 'transport'],
+  [/^lime\*/, 'Lime', 'transport'], [/gtt\.to\.it|^gtt spa|^tap ?& ?go torino/, 'GTT Tap & Go Torino', 'transport'], [/tap ?& ?go|\batac\b|trenitalia|\bitalo\b|\btrenord\b/, '', 'transport'],
   [/apple\.com\/bill/, 'Apple', 'subscriptions'], [/netflix/, 'Netflix', 'subscriptions'], [/spotify/, 'Spotify', 'subscriptions'], [/disney ?plus|disney\+/, 'Disney+', 'subscriptions'], [/\bdazn\b/, 'DAZN', 'subscriptions'], [/^paypal \*now /, 'NOW', 'subscriptions'],
   [/vinted/, 'Vinted', 'shopping'], [/^(amazon|amzn)/, 'Amazon', 'shopping'], [/^glovo/, 'Glovo', 'eating-out'], [/^deliveroo/, 'Deliveroo', 'eating-out'], [/satispay/, 'Satispay', 'other'],
   [/\bouvert\b/, 'Ouvert - Noleggio attrezzatura', 'other'],
@@ -466,7 +524,7 @@ async function revolutRows(buf) {
   for (const r of rows) {
     const who = line(r, /^(?:a|to|da|from): (.*)/i), name = shopName(r.what), pair = moved.findIndex(m => m.amount === -r.amount && m.date === r.date);
     if (pair >= 0) moved.splice(pair, 1);
-    list.push({ id: r.id && `bank-${r.id}`, date: r.date, amount: r.amount, raw: r.what, details: r.more.join(' '), group: line(r, /^(?:riferimento|reference): (.*)/i), who, note: /^gtt spa/i.test(r.what) ? 'GTT' : name, own: pair >= 0 || OWN.test(plain(r.what)) || (!!holder && (plain(name) === holder || plain(who.split(',')[0]) === holder)) });
+    list.push({ id: r.id && `bank-${r.id}`, date: r.date, amount: r.amount, raw: r.what, details: r.more.join(' '), group: line(r, /^(?:riferimento|reference): (.*)/i), who, note: name, own: pair >= 0 || OWN.test(plain(r.what)) || (!!holder && (plain(name) === holder || plain(who.split(',')[0]) === holder)) });
   }
   // Moved to or from savings with nothing matching in the main account: shown, but left out.
   for (const r of moved) list.push({ id: r.id && `bank-${r.id}`, date: r.date, amount: r.amount, raw: r.what, details: r.more.join(' '), group: '', note: r.what, own: true });
@@ -575,6 +633,8 @@ export async function restore(text) {
   for (const x of list) {
     if (!okId(x?.id) || !Number.isInteger(x.cents) || x.cents <= 0 || x.cents > MAX || !isDay(x.date)) { skipped++; continue; }
     const old = entries.get(x.id), next = { id: x.id, cents: x.cents, cat: str(x.cat, 64), note: str(x.note, 80), date: x.date, createdAt: time(x.createdAt), updatedAt: time(x.updatedAt), ...(x.type === 'income' && { type: 'income' }) };
+    const back = kindOf(next) === 'expense' && okBack(x.back, x.cents);
+    if (back) next.back = back;
     if (old && old.updatedAt >= next.updatedAt) continue;
     old ? updated++ : added++;
     put.set(x.id, next);

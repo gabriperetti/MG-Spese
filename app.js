@@ -107,7 +107,7 @@ const futureIcon = () => draw('svg', { viewBox: '0 0 28 28', class: 'future', 'a
 const key = (...items) => el('div', { class: 'keys' }, items.map(([cls, text]) => el('span', {}, el('i', { class: cls }), text)));
 /** The page behind the round button in the overview. It follows the month chosen there; a month still to come shows the current one. */
 function trendsSheet() {
-  const now = C.today().slice(0, 7), ym = month > now ? now : month, cards = [paceCard(ym), usualCard(ym), savingsCard(ym)].filter(Boolean);
+  const now = C.today().slice(0, 7), ym = month > now ? now : month, cards = [paceCard(ym), usualCard(ym), savingsCard(ym), yearCard(+ym.slice(0, 4))].filter(Boolean);
   show(ym === now ? L.trends : `${L.trends} · ${cap(C.dayDate(ym + '-01').toLocaleDateString(L.locale, { month: 'long' }))}`, el('span'), btn(L.done, close), ...(cards.length ? cards : [el('p', { class: 'empty' }, L.noTrends)]));
   growBars();
 }
@@ -146,6 +146,39 @@ function savingsCard(ym) {
     el('p', { class: 'dim' }, (s.total < 0 ? L.lostIn : L.savedIn)(whole(Math.abs(s.total)), s.count)), chart,
     s.months.some(m => m.open && m.filled) && key(['k-open', L.inProgress]));
 }
+function yearCard(y) {
+  // Early in January the new year is still empty: keep the old one within reach.
+  if (!C.yearOf(y)) y--;
+  const v = C.yearOf(y);
+  return v && el('button', { class: 'card yearcard', type: 'button', on: () => yearSheet(y) }, el('span', { class: 'flow' }, el('span', { class: 'title' }, L.yourYear(y)), icon('caret-right')),
+    el('span', { class: 'flow vs' }, el('span', { class: `big num ${v.saved < 0 ? 'down' : 'up'}` }, signed({ diff: v.saved })), el('span', { class: 'dim' }, L.monthsOf(v.count))));
+}
+function yearSheet(y) {
+  const v = C.yearOf(y), now = +C.today().slice(0, 4), arrow = (label, by, name, off) => { const b = roundBtn(label, () => yearSheet(y + by), icon(name)); b.disabled = off; return b; };
+  const nav = el('div', { class: 'month' }, arrow(L.prevYear, -1, 'caret-left', y <= C.firstYear()), el('b', {}, y === now ? L.soFarYear(y) : String(y)), arrow(L.nextYear, 1, 'caret-right', y >= now));
+  const page = body => show(L.yearTitle, btn(L.back, trendsSheet, 'link quiet'), btn(L.done, close), nav, ...body);
+  if (!v) return page([el('p', { class: 'empty' }, L.noTrends)]);
+  const stat = (name, value) => el('div', {}, el('small', {}, name), el('span', { class: 'num' }, whole(value))), name = m => cap(C.dayDate(m.ym + '-01').toLocaleDateString(L.locale, { month: 'long' }));
+  const line = (what, small, value) => el('div', { class: 'fact' }, el('span', { class: 'what' }, what, small && el('small', {}, small)), el('b', { class: 'num' }, whole(value)));
+  const up = Math.max(0, ...v.months.map(m => m.saved)), down = Math.max(0, ...v.months.map(m => -m.saved)), px = c => Math.round(c / (up + down || 1) * 84), zero = 22 + px(down), sign = m => m.saved < 0 ? 'down' : 'up';
+  const chart = el('div', { class: `saved year${v.best ? ' marked' : ''}` }, v.months.map(m => {
+    const star = m === v.best || m === v.worst, h = Math.max(2, px(Math.abs(m.saved))), bar = el('i', { class: `${m.saved < 0 ? 'lost' : 'kept'}${m.open ? ' open' : ''}${star ? ' star' : ''}` }), n = star && el('span', { class: `num ${sign(m)}` }, C.wholeNumber(m.saved).replace('-', '−'));
+    bar.style.height = h + 'px'; bar.style.bottom = (m.saved < 0 ? zero - h : zero) + 'px'; if (n) n.style.bottom = zero + 2 + (m.saved < 0 ? 0 : h) + 'px';
+    return el('div', { class: star ? 'now' : null }, n, m.filled && bar, el('span', {}, C.dayDate(m.ym + '-01').toLocaleDateString(L.locale, { month: 'narrow' })));
+  }), el('i', { class: 'zero' }));
+  chart.style.height = zero + px(up) + 20 + 'px'; chart.lastChild.style.bottom = zero + 'px';
+  page([
+    el('section', { class: 'card' }, el('div', { class: 'pair' }, el('div', {}, el('small', {}, L.savedYear), el('span', { class: `total num ${v.saved < 0 ? 'down' : 'up'}` }, whole(v.saved).replace('-', '−'))), el('small', {}, L.monthsOf(v.count))), el('div', { class: 'pair wealth' }, stat(L.earned, v.earned), stat(L.spentYear, v.spent))),
+    el('section', { class: 'card' }, el('h2', { class: 'title' }, L.byMonth), chart,
+      v.best && el('div', { class: 'flow small rest' }, el('span', { class: 'dim' }, `${L.best}: `, el('span', { class: sign(v.best) }, name(v.best))), el('span', { class: 'dim' }, `${L.worst}: `, el('span', { class: sign(v.worst) }, name(v.worst))))),
+    v.cats.length > 0 && el('section', { class: 'card' }, el('h2', { class: 'title' }, L.topCats), el('div', { class: 'tops' }, v.cats.map(([c, cents]) => {
+      const bar = el('i'); bar.style.width = cents / v.cats[0][1] * 100 + '%'; bar.style.background = colorOf(c);
+      return el('div', {}, el('span', {}, c.name), el('b', { class: 'num' }, whole(cents)), bar);
+    }))),
+    v.shops.length > 0 && el('section', { class: 'card facts' }, el('h2', { class: 'title' }, L.mostVisited), v.shops.map(s => line(s.name, L.times(s.times), s.cents))),
+    v.biggest && el('section', { class: 'card facts' }, line(L.biggest, `${v.biggest.note || C.catOf(v.biggest).name} · ${C.dayDate(v.biggest.date).toLocaleDateString(L.locale, { day: 'numeric', month: 'long' })}`, v.biggest.cents), line(L.perDay, null, v.perDay), v.subs > 0 && line(L.subs, null, v.subs)),
+  ]);
+}
 function usualCard(ym) {
   const u = C.usual(ym);
   if (!u) return;
@@ -169,7 +202,7 @@ function usualSheet(u, v) {
     const bar = el('i'); bar.style.setProperty('--h', of(m) / top);
     return el('div', { class: i === 5 ? 'now' : null }, el('span', { class: 'num' }, m.filled ? C.wholeNumber(of(m)) : '–'), bar, el('span', {}, cap(name(m.ym, 'short'))));
   });
-  const list = u.months[5].list.filter(x => C.catOf(x) === v.c).sort((a, b) => b.cents - a.cents);
+  const list = u.months[5].list.filter(x => C.catOf(x) === v.c && C.net(x)).sort((a, b) => C.net(b) - C.net(a));
   show(v.c.name, btn(L.back, trendsSheet, 'link quiet'), btn(L.done, close),
     el('section', { class: 'card' }, el('div', { class: 'flow vs' }, el('span', { class: 'big num' }, whole(v.spent)), el('span', { class: `num ${tone(v)}` }, signed(v))),
       el('p', { class: 'dim' }, L.usually(whole(v.avg), u.day)),
@@ -177,7 +210,7 @@ function usualSheet(u, v) {
       el('p', { class: 'dim key' }, el('i'), el('span', {}, L.averageOf(new Intl.ListFormat(L.locale).format(u.base.map(m => name(m, 'long'))))))),
     list.length > 0 && el('h3', {}, cap(monthName(u.months[5].ym))),
     list.length > 0 && el('div', { class: 'card list' }, list.map(x => el('button', { class: 'entry', type: 'button', on: () => entrySheet('expense', x) },
-      el('span', { class: 'what' }, x.note || v.c.name, el('small', {}, dayName(x.date))), el('span', { class: 'num' }, money(x.cents))))));
+      el('span', { class: 'what' }, x.note || v.c.name, el('small', {}, dayName(x.date))), el('span', { class: 'num' }, money(C.net(x)))))));
 }
 
 // ---------- Expenses and Income ----------
@@ -192,16 +225,18 @@ const entry = x => {
   const c = C.catOf(x), mark = badge(c);
   if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
   return el('button', { class: 'entry', type: 'button', 'data-id': x.id, on: () => x.sub ? subSheet(C.subs().find(s => s.id === x.sub)) : entrySheet(C.kindOf(x), x) }, mark,
-    el('span', { class: 'what' }, x.note || c.name, x.note && el('small', {}, c.name)), el('span', { class: 'num' }, money(x.cents)));
+    el('span', { class: 'what' }, x.note || c.name, x.note && el('small', {}, c.name)), el('span', { class: 'num' }, money(x.cents), backMark(x)));
 };
+/** Under the price: what is still to come back, or a grey tick once it has. */
+const backMark = x => x.back && el('small', { class: C.owed(x) ? 'owed' : null, 'aria-label': `${C.owed(x) ? L.toGetBack : L.received}: ${money(C.owed(x) || x.back.cents)}` }, icon(C.owed(x) ? 'arrow-u-up-left' : 'check'), money(C.owed(x) || x.back.cents));
 function days(list) {
   const by = new Map();
   for (const x of list) by.set(x.date, [...(by.get(x.date) || []), x]);
   return [...by].map(([d, xs]) => el('section', {}, el('div', { class: 'dayhead' }, el('h2', {}, dayName(d)), el('span', { class: 'num' }, money(C.sum(xs)))), el('div', { class: 'card list' }, xs.map(entry))));
 }
 function listPage(kind) {
-  const list = C.inMonth(month, kind);
-  return [el('section', { class: 'card' }, monthPicker(), el('div', { class: `total num ${kind === 'income' ? 'green' : 'red'}` }, money(C.sum(list)))),
+  const list = C.inMonth(month, kind), owing = kind === 'expense' ? C.allOwed() : [];
+  return [el('section', { class: 'card' }, monthPicker(), el('div', { class: `total num ${kind === 'income' ? 'green' : 'red'}` }, money(C.sum(list)))), ...(owing.length ? [el('button', { class: 'owing', type: 'button', on: backSheet }, icon('arrow-u-up-left'), el('span', {}, L.toGetBack), el('span', { class: 'num' }, money(owedSum(owing))), icon('caret-right'))] : []),
     ...(list.length ? days(list) : [el('p', { class: 'empty' }, L.kinds[kind].empty(monthName(month)))])];
 }
 function results() {
@@ -329,13 +364,15 @@ function entrySheet(kind, x) {
   const err = errorLine(), lastKey = kind === 'income' ? 'lastIncomeCat' : 'lastCat';
   const live = C.liveCats(kind), recent = setting.get(lastKey);
   let cat = x ? C.catOf(x).id : live.some(c => c.id === recent) ? recent : live[0].id;
-  const chips = catChips(live, cat, id => { cat = id; });
+  const chips = catChips(live, cat, id => { cat = id; }), back = kind === 'expense' ? backFields(x, amount) : null;
   const save = () => {
     const cents = C.parseAmount(amount.value);
     if (!cents) { err.textContent = L.badAmount(C.plainAmount(1250)); amount.focus(); return; }
     if (!date.value) { err.textContent = L.badDate; return; }
+    const owe = back?.read(cents);
+    if (owe === false) { err.textContent = L.badBack(money(cents)); back.field.focus(); return; }
     attempt(err, async () => {
-      const s = await C.saveEntry(kind, { id: x?.id, cents, cat, note: note.value.trim(), date: date.value });
+      const s = await C.saveEntry(kind, { id: x?.id, cents, cat, note: note.value.trim(), date: date.value, back: owe });
       if (!x) setting.set(lastKey, cat);
       month = s.date.slice(0, 7); close();
       const row = document.querySelector(`[data-id="${s.id}"]`); if (row) appear([row], 0, 14);
@@ -344,11 +381,63 @@ function entrySheet(kind, x) {
     });
   };
   const f = onSubmit(el('form', {}, field, err, chips,
-    el('div', { class: 'card fields' }, el('label', {}, L.note, note), el('label', {}, L.date, date)),
+    el('div', { class: 'card fields' }, el('label', {}, L.note, note), el('label', {}, L.date, date)), ...(back?.nodes || []),
     x && btn(t.remove, () => attempt(err, async () => { await C.removeEntry(x.id); close(); toast(t.removed, () => C.putBack(x)); }), 'btn red')), save);
   show(x ? t.edit : t.new, btn(L.cancel, close, 'link quiet'), btn(x ? L.save : L.add, save), f);
   form = x ? null : date;
   if (!x) amount.focus();
+}
+
+// ---------- Money to get back ----------
+const owedSum = list => list.reduce((s, x) => s + C.owed(x), 0);
+/** The switch in the expense form, with how much and from whom. `read` gives null when it is off, false when the amount is wrong. */
+function backFields(x, amount) {
+  const b = x?.back, on = el('input', { type: 'checkbox', id: 'back', role: 'switch', class: 'switch' }), cents = el('input', { id: 'backamount', inputmode: 'decimal', autocomplete: 'off', placeholder: C.plainAmount(0), value: b ? C.plainAmount(b.cents) : '' });
+  const from = el('input', { id: 'backfrom', maxlength: 40, autocomplete: 'off', placeholder: L.optional, value: b?.from || '' }), names = C.people();
+  // It is the whole expense until another amount is typed.
+  let own = !!b && b.cents !== x.cents;
+  const follow = () => { if (!own) cents.value = amount.value; };
+  cents.addEventListener('input', () => { own = true; }); amount.addEventListener('input', follow);
+  const more = [el('label', {}, L.amount, cents), el('label', {}, L.backFrom, from)];
+  const tags = el('div', { class: 'chips people' }, names.map(n => el('button', { type: 'button', on: () => { from.value = n; } }, n)));
+  const fill = () => { for (const n of more) n.hidden = !on.checked; tags.hidden = !on.checked || !names.length; };
+  on.checked = !!b; on.addEventListener('change', () => { follow(); fill(); if (on.checked) appear(more, 0, -8); }); fill();
+  return { nodes: [el('div', { class: 'card fields' }, el('label', {}, L.toGetBack, on), more), tags], field: cents, read: total => {
+    if (!on.checked) return null;
+    const v = C.parseAmount(cents.value);
+    return v && v <= total ? { cents: v, from: from.value.trim() } : false;
+  } };
+}
+function backSheet() {
+  const err = errorLine(), box = el('div'), all = C.allOwed();
+  let open = null;
+  const receive = (x, how, cents) => attempt(err, async () => { const undo = await C.receive(x, how); close(); toast(L.gotBack(money(cents)), undo); });
+  const row = x => {
+    const left = C.owed(x), name = x.note || C.catOf(x).name, wasOpen = open === x, parts = [dayName(x.date), left < x.back.cents && L.gotSome(money(x.back.cents - left)), x.back.cents < x.cents && L.ofTotal(money(x.cents))].filter(Boolean);
+    const line = el('button', { type: 'button', class: 'entry', 'aria-expanded': String(wasOpen), on: () => { open = wasOpen ? null : x; err.textContent = ''; draw(); } },
+      el('span', { class: 'what' }, name, el('small', {}, parts.join(' · '))), el('span', { class: 'num' }, money(left)), wasOpen ? icon('caret-right') : el('span', { class: 'got' }, L.received));
+    if (!wasOpen) return [line];
+    const field = el('input', { inputmode: 'decimal', autocomplete: 'off', id: 'gotamount', value: C.plainAmount(left) }), found = el('div', { class: 'found' });
+    const look = () => {
+      const cents = C.parseAmount(field.value), list = C.paidBy(x, cents);
+      found.replaceChildren(...(list.length ? [el('small', {}, L.whichIncome)] : []), ...list.map(({ e, free }) => el('button', { type: 'button', on: () => receive(x, { income: e, free }, Math.min(left, free)) }, el('span', { class: 'what' }, e.note || C.catOf(e).name, el('small', {}, dayName(e.date))), el('span', { class: 'num up' }, money(free)))));
+    };
+    field.addEventListener('input', look); look();
+    const add = () => {
+      const cents = C.parseAmount(field.value);
+      if (!cents || cents > left) { err.textContent = L.badBack(money(left)); return; }
+      receive(x, { cents, note: [name, x.back.from].filter(Boolean).join(' · ') }, cents);
+    };
+    return [line, el('div', { class: 'settle' }, el('label', {}, L.amountGot, field), found, btn(L.addRefund, add))];
+  };
+  const draw = () => {
+    const by = new Map();
+    for (const x of all) { const k = x.back.from.toLowerCase(); by.set(k, [...(by.get(k) || []), x]); }
+    // Without a name goes last.
+    box.replaceChildren(...[...by].sort((a, b) => !a[0] - !b[0]).map(([, xs]) => el('section', {}, el('div', { class: 'dayhead' }, el('h2', {}, xs[0].back.from || L.nobody), el('span', { class: 'num' }, money(owedSum(xs)))), el('div', { class: 'card list owed-list' }, xs.flatMap(row)))));
+  };
+  draw();
+  show(L.toGetBack, el('span'), btn(L.done, close), el('div', { class: 'card subtotal' }, el('small', {}, L.totalOwed), el('div', { class: 'total num' }, money(owedSum(all)))), err, box);
 }
 
 function subsSheet() {
