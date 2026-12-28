@@ -64,3 +64,5 @@ dialog:focus{outline:0}
 .chips .ic{width:20px;height:20px}
 .icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:8px;margin:0 0 20px}.icons button{aspect-ratio:1;border-radius:14px;background:var(--card);color:#d1d1d6;display:grid;place-items:center}.icons .ic{width:24px;height:24px}.icons [aria-pressed=true]{background:var(--ink);color:var(--on)}
 .subtotal{text-align:center}
+.two{display:flex;flex-wrap:wrap;justify-content:space-around;gap:10px 16px}.two .total{font-size:clamp(22px,7vw,28px)}
+.often button{flex:1;justify-content:center}

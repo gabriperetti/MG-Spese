@@ -153,11 +153,13 @@ export function removeCat(id) {
 }
 
 // ---------- Subscriptions ----------
-// {id, name, cents, cat, day, from, made, updatedAt}. `from` is the first month, `made` the last month already added to the expenses.
+// {id, name, cents, cat, day, from, made, updatedAt}. `from` is the first month, `made` the last month already looked at.
+// Yearly ones also have every: 'year' and come back each year in the month of `from`.
 const isMonth = s => typeof s === 'string' && isDay(s + '-01');
-const okSub = s => okId(s?.id) && typeof s.name === 'string' && s.name && Number.isInteger(s.cents) && s.cents > 0 && s.cents <= MAX && Number.isInteger(s.day) && s.day >= 1 && s.day <= 31 && isMonth(s.from) && (s.made === '' || isMonth(s.made));
+const okSub = s => okId(s?.id) && typeof s.name === 'string' && s.name && Number.isInteger(s.cents) && s.cents > 0 && s.cents <= MAX && Number.isInteger(s.day) && s.day >= 1 && s.day <= 31 && isMonth(s.from) && (s.made === '' || isMonth(s.made)) && (s.every === undefined || s.every === 'year');
+const isDue = (s, ym) => ym >= s.from && (!s.every || ym.slice(5) === s.from.slice(5));
 export function subs() {
-  try { return JSON.parse(setting.get('subs', '[]')).filter(okSub).sort((a, b) => a.day - b.day || a.name.localeCompare(b.name)); } catch { return []; }
+  try { return JSON.parse(setting.get('subs', '[]')).filter(okSub).sort((a, b) => !!a.every - !!b.every || a.day - b.day || a.name.localeCompare(b.name)); } catch { return []; }
 }
 const setSubs = list => setting.set('subs', JSON.stringify(list));
 /** The payment day in a month; the 31st becomes the last day of shorter months. */
@@ -167,7 +169,7 @@ const subEntry = (s, ym) => `${s.id}-${ym}`;
 /** What subscriptions will add to a month that hasn't started. Only shown, never saved; `sub` tells them apart. */
 function planned(ym) {
   if (ym <= today().slice(0, 7)) return [];
-  return subs().filter(s => ym >= s.from && ym > s.made && !entries.has(subEntry(s, ym)))
+  return subs().filter(s => isDue(s, ym) && ym > s.made && !entries.has(subEntry(s, ym)))
     .map(s => ({ id: subEntry(s, ym), sub: s.id, cents: s.cents, cat: catOf(s).id, note: s.name, date: payDay(ym, s.day), createdAt: 0, updatedAt: 0 }));
 }
 /** Adds the expenses of every month that has started since the last time. Ones deleted by hand are not added again. */
@@ -178,7 +180,7 @@ export async function addDue() {
     if (ym < oldest) ym = oldest;
     for (; ym <= now; ym = shiftMonth(ym, 1)) {
       const id = subEntry(s, ym), t = Date.now();
-      if (!entries.has(id)) put.push({ id, cents: s.cents, cat: catOf(s).id, note: s.name, date: payDay(ym, s.day), createdAt: t, updatedAt: t });
+      if (isDue(s, ym) && !entries.has(id)) put.push({ id, cents: s.cents, cat: catOf(s).id, note: s.name, date: payDay(ym, s.day), createdAt: t, updatedAt: t });
       done.add(s.id);
     }
   }
@@ -186,12 +188,20 @@ export async function addDue() {
   if (put.length) await commit({ put });
   setSubs(subs().map(s => done.has(s.id) ? { ...s, made: now } : s));
 }
+/** The date of the next payment, from today on. */
+export function nextPay(s) {
+  let ym = today().slice(0, 7);
+  while (!isDue(s, ym) || payDay(ym, s.day) < today()) ym = shiftMonth(ym, 1);
+  return payDay(ym, s.day);
+}
 /** A change also applies to this month's expense, but never to earlier months. */
-export async function saveSub({ id, name, cents, cat, day, from }) {
-  const list = subs(), old = list.find(s => s.id === id), now = today().slice(0, 7);
-  const next = { id: id || crypto.randomUUID(), name, cents, cat, day, from, made: old?.made || '', updatedAt: Date.now() };
+export async function saveSub({ id, name, cents, cat, day, from, every }) {
+  const list = subs(), old = list.find(s => s.id === id), now = today().slice(0, 7), same = old && old.from === from && old.every === every;
+  const next = { id: id || crypto.randomUUID(), name, cents, cat, day, from, made: same ? old.made : '', updatedAt: Date.now(), ...(every && { every }) };
   const x = old && entries.get(subEntry(old, now));
-  if (x) await commit({ put: [{ ...x, ...(old.cents !== cents && { cents }), ...(old.name !== name && { note: name }), ...(old.cat !== cat && { cat }), ...(old.day !== day && { date: payDay(now, day) }), updatedAt: Date.now() }] });
+  // Moved to other months: this month's expense goes if it is still to come, or if the subscription was only just added.
+  if (x && !isDue(next, now)) { if (x.date > today() || old.from === now) await commit({ del: [x.id] }); }
+  else if (x) await commit({ put: [{ ...x, ...(old.cents !== cents && { cents }), ...(old.name !== name && { note: name }), ...(old.cat !== cat && { cat }), ...(old.day !== day && { date: payDay(now, day) }), updatedAt: Date.now() }] });
   setSubs([...list.filter(s => s.id !== next.id), next]);
   await addDue();
 }
@@ -246,7 +256,7 @@ export async function restore(text) {
   if (okStart(root.start) && !(start()?.updatedAt >= time(root.start.updatedAt))) setting.set('start', JSON.stringify({ cents: root.start.cents, month: root.start.month, updatedAt: time(root.start.updatedAt) }));
   const mine = new Map(subs().map(s => [s.id, s]));
   for (const x of Array.isArray(root.subs) ? root.subs : []) {
-    const s = { id: x?.id, name: str(x?.name, 80), cents: x?.cents, cat: str(x?.cat, 64), day: x?.day, from: x?.from, made: x?.made || '', updatedAt: time(x?.updatedAt) }, old = mine.get(s.id);
+    const s = { id: x?.id, name: str(x?.name, 80), cents: x?.cents, cat: str(x?.cat, 64), day: x?.day, from: x?.from, made: x?.made || '', updatedAt: time(x?.updatedAt), ...(x?.every !== undefined && { every: x.every }) }, old = mine.get(s.id);
     if (!okSub(s)) { skipped++; continue; }
     const made = old && old.made > s.made ? old.made : s.made;
     mine.set(s.id, { ...(old && old.updatedAt >= s.updatedAt ? old : s), made });

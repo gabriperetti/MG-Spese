@@ -22,7 +22,7 @@ export const L = {
   amount: 'Importo', category: 'Categoria', note: 'Nota', optional: 'Facoltativa', date: 'Data', badAmount: a => `Inserisci un importo maggiore di zero, ad esempio ${a}.`, badDate: 'Scegli una data.',
   saved: 'Modifiche salvate', added: m => `Aggiunta: ${m}`, saveFailed: 'Salvataggio non riuscito. Non è cambiato nulla: riprova.', undoFailed: 'Impossibile annullare.',
   // Subscriptions
-  subs: 'Abbonamenti', perMonth: 'Ogni mese', addSub: 'Aggiungi abbonamento', newSub: 'Nuovo abbonamento', editSub: 'Modifica abbonamento', stopSub: 'Interrompi abbonamento', subStopped: 'Abbonamento interrotto', payDay: d => `Il giorno ${d}`, startsIn: m => `da ${m}`, dayOfMonth: 'Giorno del mese', startMonth: 'A partire da',
+  subs: 'Abbonamenti', perMonth: 'Ogni mese', perYear: 'Ogni anno', often: 'Frequenza', monthly: 'Mensile', yearly: 'Annuale', renewal: 'Prossimo rinnovo', addSub: 'Aggiungi abbonamento', newSub: 'Nuovo abbonamento', editSub: 'Modifica abbonamento', stopSub: 'Interrompi abbonamento', subStopped: 'Abbonamento interrotto', payDay: d => `Il giorno ${d}`, startsIn: m => `da ${m}`, dayOfMonth: 'Giorno del mese', startMonth: 'A partire da',
   // Categories
   addCat: 'Aggiungi categoria', newCat: 'Nuova categoria', editCat: 'Modifica categoria', name: 'Nome', icon: 'Icona', catName: 'Nome della categoria', noName: 'Inserisci un nome.', nameTaken: 'Esiste già una categoria con questo nome.', removeCat: 'Rimuovi categoria', moveAndRemove: (what, to) => `Sposta ${what} in ${to} e rimuovi`,
   // Data

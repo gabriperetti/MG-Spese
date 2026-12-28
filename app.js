@@ -255,12 +255,14 @@ function entrySheet(kind, x) {
 
 function subsSheet() {
   const list = C.subs(), now = C.today().slice(0, 7);
+  const totals = [[L.perMonth, list.filter(s => !s.every)], [L.perYear, list.filter(s => s.every)]].filter(t => t[1].length);
+  const when = s => s.every ? `${L.perYear} · ${C.dayDate(C.nextPay(s)).toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' })}` : L.payDay(s.day) + (s.from > now ? ` · ${L.startsIn(monthName(s.from))}` : '');
   show(L.subs, el('span'), btn(L.done, close),
-    list.length && el('div', { class: 'card subtotal' }, el('small', {}, L.perMonth), el('div', { class: 'total num red' }, money(C.sum(list)))),
+    totals.length && el('div', { class: `card subtotal${totals.length > 1 ? ' two' : ''}` }, totals.map(([name, xs]) => el('div', {}, el('small', {}, name), el('div', { class: 'total num red' }, money(C.sum(xs)))))),
     el('div', { class: 'card list set' }, list.map(s => {
       const c = C.catOf(s), mark = badge(c);
       if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
-      return el('button', { type: 'button', on: () => subSheet(s) }, mark, el('span', { class: 'what' }, s.name, el('small', {}, L.payDay(s.day) + (s.from > now ? ` · ${L.startsIn(monthName(s.from))}` : ''))), el('span', { class: 'num' }, money(s.cents)));
+      return el('button', { type: 'button', on: () => subSheet(s) }, mark, el('span', { class: 'what' }, s.name, el('small', {}, when(s))), el('span', { class: 'num' }, money(s.cents)));
     }), el('button', { type: 'button', class: 'accent', on: () => subSheet() }, L.addSub)));
 }
 function subSheet(s) {
@@ -268,19 +270,30 @@ function subSheet(s) {
   const name = el('input', { id: 'subname', maxlength: 80, autocomplete: 'off', placeholder: 'Netflix', value: s?.name || '' });
   const day = el('select', { id: 'subday' }, Array.from({ length: 31 }, (_, i) => el('option', { value: i + 1 }, i + 1)));
   day.value = s?.day || +C.today().slice(8);
-  // The first month can change only until the first expense has been added.
-  const from = !s?.made && el('select', { id: 'subfrom' }, [now, C.shiftMonth(now, 1)].map(m => el('option', { value: m }, cap(monthName(m)))));
-  if (from) from.value = s && s.from > now ? s.from : now;
-  let cat = s ? C.catOf(s).id : (live.find(c => c.id === 'subscriptions') || live[0]).id;
+  const from = el('select', { id: 'subfrom' }), fromLabel = el('span'), fromRow = el('label', {}, fromLabel, from);
+  let every = s?.every, shown, cat = s ? C.catOf(s).id : (live.find(c => c.id === 'subscriptions') || live[0]).id;
+  /** Monthly: this month or the next. Yearly: the renewal month, up to a year ahead. */
+  const fill = () => {
+    const months = Array.from({ length: every ? 13 : 2 }, (_, i) => C.shiftMonth(now, i)), kept = s && s.every === every;
+    from.replaceChildren(...months.map(m => el('option', { value: m }, cap(monthName(m)))));
+    fromLabel.textContent = every ? L.renewal : L.startMonth;
+    from.value = shown = kept && every ? (s.from > now ? s.from : months.find(m => m.slice(5) === s.from.slice(5))) : kept && s.from > now ? s.from : now;
+    // Once a monthly one has started, its first month can't change.
+    fromRow.hidden = !!(kept && !every && s.made);
+  };
+  const often = el('div', { class: 'chips often', role: 'group', 'aria-label': L.often }, [[undefined, L.monthly], ['year', L.yearly]].map(([v, text]) =>
+    el('button', { type: 'button', 'aria-pressed': String(v === every), on: e => { every = v; for (const o of often.children) o.setAttribute('aria-pressed', String(o === e.currentTarget)); fill(); } }, text)));
+  fill();
   const save = () => {
     const cents = C.parseAmount(amount.value), v = name.value.trim();
     if (!cents) { err.textContent = L.badAmount(C.plainAmount(699)); amount.focus(); return; }
     if (!v) { err.textContent = L.noName; name.focus(); return; }
-    attempt(err, async () => { await C.saveSub({ id: s?.id, name: v, cents, cat, day: +day.value, from: from ? from.value : s.from }); subsSheet(); navigator.storage?.persist?.(); });
+    const first = s && s.every === every && from.value === shown ? s.from : from.value;
+    attempt(err, async () => { await C.saveSub({ id: s?.id, name: v, cents, cat, day: +day.value, from: first, every }); subsSheet(); navigator.storage?.persist?.(); });
   };
   show(s ? L.editSub : L.newSub, btn(L.back, subsSheet, 'link quiet'), btn(s ? L.save : L.add, save),
-    onSubmit(el('form', {}, field, err,
-      el('div', { class: 'card fields' }, el('label', {}, L.name, name), el('label', {}, L.dayOfMonth, day), from && el('label', {}, L.startMonth, from)),
+    onSubmit(el('form', {}, field, err, often,
+      el('div', { class: 'card fields' }, el('label', {}, L.name, name), el('label', {}, L.dayOfMonth, day), fromRow),
       catChips(live, cat, id => { cat = id; }),
       s && btn(L.stopSub, () => attempt(err, async () => { const undo = await C.removeSub(s.id); close(); toast(L.subStopped, undo); }), 'btn red')), save));
   if (!s) amount.focus();
