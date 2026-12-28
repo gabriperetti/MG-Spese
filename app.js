@@ -92,6 +92,94 @@ function overviewPage() {
   return [monthPicker(), flow, savings, cats];
 }
 
+// ---------- Trends ----------
+// Differences under 5 count as usual.
+const SAME = 500, whole = cents => money(cents, { maximumFractionDigits: 0, minimumFractionDigits: 0 });
+const isSame = v => Math.abs(v.diff) < SAME, tone = v => isSame(v) ? 'dim' : v.diff > 0 ? 'down' : 'up';
+const signed = v => money(v.diff, { maximumFractionDigits: 0, minimumFractionDigits: 0, signDisplay: 'exceptZero' }).replace('-', '−');
+const draw = (tag, attrs, ...kids) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  n.append(...kids); return n;
+};
+/** A line that goes on as a dashed arrow: what happened, then what is coming. */
+const futureIcon = () => draw('svg', { viewBox: '0 0 28 28', class: 'future', 'aria-hidden': 'true' }, draw('path', { d: 'M3 21l6-6 4 3.5' }), draw('path', { d: 'M13 18.5L24 7.5', 'stroke-dasharray': '2.5 4' }), draw('path', { d: 'M18 6.5h7v7' }));
+const key = (...items) => el('div', { class: 'keys' }, items.map(([cls, text]) => el('span', {}, el('i', { class: cls }), text)));
+/** The page behind the round button in the overview. It follows the month chosen there; a month still to come shows the current one. */
+function trendsSheet() {
+  const now = C.today().slice(0, 7), ym = month > now ? now : month, cards = [paceCard(ym), usualCard(ym), savingsCard(ym)].filter(Boolean);
+  show(ym === now ? L.trends : `${L.trends} · ${cap(C.dayDate(ym + '-01').toLocaleDateString(L.locale, { month: 'long' }))}`, el('span'), btn(L.done, close), ...(cards.length ? cards : [el('p', { class: 'empty' }, L.noTrends)]));
+  growBars();
+}
+function paceCard(ym) {
+  const p = C.pace(ym);
+  if (!p.spent && !p.usual) return;
+  const top = Math.max(p.usual ? p.total : 0, p.usual?.at(-1) || 0, p.spent) || 1, x = d => +(4 + d / p.last * 262).toFixed(1), y = v => +(80 - v / top * 72).toFixed(1);
+  const path = (cls, list) => draw('path', { class: cls, d: 'M' + list.map((v, d) => `${x(d)} ${y(v)}`).join('L') });
+  const text = (at, h, anchor, s, cls = '') => draw('text', { x: at, y: h, 'text-anchor': anchor, class: cls }, s), tx = x(p.day), ty = y(p.spent), mid = p.open;
+  // The amount goes above the line, or below it when the usual line runs above.
+  const below = p.usual && p.usual[p.day] > p.spent && ty < 60, start = below ? tx < 225 : tx < 60;
+  const chart = draw('svg', { viewBox: '0 0 276 98', class: 'pace', 'aria-hidden': 'true' }, draw('path', { class: 'floor', d: 'M0 80.5H276' }),
+    ...(p.usual ? [path('typical', p.usual)] : []), path('own', p.own),
+    ...(mid && p.usual ? [draw('path', { class: 'ahead', d: `M${tx} ${ty}L${x(p.last)} ${y(p.total)}` }), draw('circle', { class: 'end', cx: x(p.last), cy: y(p.total), r: 4.5 })] : []),
+    draw('circle', { class: 'dot', cx: tx, cy: ty, r: 5 }),
+    ...(mid ? [text(start ? Math.max(4, tx - 4) : tx - 7, below ? ty + 17 : ty - 10, start ? 'start' : 'end', whole(p.spent), 'on'), text(Math.min(258, Math.max(16, tx)), 96, 'middle', L.today, 'on')] : []),
+    ...(!mid || tx > 45 ? [text(4, 96, 'start', '1')] : []), ...(!mid || tx < 225 ? [text(x(p.last), 96, 'middle', String(p.last))] : []));
+  const by = C.dayDate(`${ym}-${p.last}`).toLocaleDateString(L.locale, { day: 'numeric', month: 'short' });
+  return el('section', { class: 'card tight' }, el('h2', { class: 'title' }, L.pace),
+    el('div', { class: 'flow vs' }, el('span', { class: 'big num' }, whole(p.usual ? p.total : p.spent)), p.usual && el('span', { class: `num ${tone(p)}` }, isSame(p) ? L.asUsual : signed(p))),
+    el('p', { class: 'dim' }, p.usual ? L.paceLine(p.open && by, whole(p.avg)) : p.open ? L.soFar : L.wholeMonth), chart,
+    key(['k-own', p.open ? L.thisMonth : cap(C.dayDate(ym + '-01').toLocaleDateString(L.locale, { month: 'long' }))], ...(mid && p.usual ? [['k-ahead', L.forecast]] : []), ...(p.usual ? [['k-typical', L.typical]] : [])));
+}
+function savingsCard(ym) {
+  const s = C.savedOver(ym);
+  if (!s) return;
+  const of = s.months.map(m => m.filled ? m.saved : 0), up = Math.max(0, ...of), down = Math.max(0, ...of.map(v => -v)), px = v => Math.round(v / (up + down || 1) * 104), zero = 22 + px(down), main = s.average ?? s.total;
+  const chart = el('div', { class: 'saved' }, s.months.map((m, i) => {
+    const v = of[i], h = Math.max(m.filled ? 2 : 0, px(Math.abs(v))), bar = el('i', { class: `${v < 0 ? 'lost' : 'kept'}${m.open ? ' open' : ''}` }), n = el('span', { class: 'num' + (v < 0 ? ' down' : '') }, m.filled ? C.wholeNumber(v).replace('-', '−') : '–');
+    bar.style.height = h + 'px'; bar.style.bottom = (v < 0 ? zero - h : zero) + 'px'; n.style.bottom = zero + 2 + (v < 0 ? 0 : h) + 'px';
+    return el('div', { class: i === 5 ? 'now' : null }, n, m.filled && bar, el('span', {}, cap(C.dayDate(m.ym + '-01').toLocaleDateString(L.locale, { month: 'short' }))));
+  }), el('i', { class: 'zero' }));
+  chart.style.height = zero + px(up) + 20 + 'px'; chart.lastChild.style.bottom = zero + 'px';
+  return el('section', { class: 'card' }, el('h2', { class: 'title' }, L.savedOver),
+    el('div', { class: 'flow vs' }, el('span', { class: `big num ${main < 0 ? 'down' : 'up'}` }, signed({ diff: main })), el('span', { class: 'dim' }, s.average === null ? L.soFar : L.onAverage)),
+    el('p', { class: 'dim' }, (s.total < 0 ? L.lostIn : L.savedIn)(whole(Math.abs(s.total)), s.count)), chart,
+    s.months.some(m => m.open && m.filled) && key(['k-open', L.inProgress]));
+}
+function usualCard(ym) {
+  const u = C.usual(ym);
+  if (!u) return;
+  const { total } = u, shown = u.cats.filter(v => !isSame(v)).slice(0, 4), rest = u.cats.slice(shown.length), most = Math.abs(shown[0]?.diff);
+  const left = total.diff - C.sum(shown.map(v => ({ cents: v.diff })));
+  return el('section', { class: 'card usual' }, el('h2', { class: 'title' }, L.usual),
+    el('div', { class: 'flow vs' }, el('span', { class: `big num ${isSame(total) ? '' : tone(total)}` }, isSame(total) ? L.asUsual : signed(total)),
+      !isSame(total) && total.avg > 0 && el('span', { class: `num ${tone(total)}` }, percent(total.diff / total.avg, 0, 'exceptZero').replace('-', '−'))),
+    el('p', { class: 'dim' }, L.usualLine(whole(total.spent), whole(total.avg), u.day)),
+    shown.length > 0 && el('div', { class: 'diffs' }, shown.map(v => {
+      const bar = el('i', { class: v.diff > 0 ? 'more' : 'less' }); bar.style.width = Math.max(3, Math.abs(v.diff) / most * 50) + '%'; bar.dataset.grow = 'usual-' + v.c.id;
+      return el('button', { type: 'button', on: () => usualSheet(u, v) }, el('span', { class: 'what' }, v.c.name), el('span', { class: 'track', 'aria-hidden': 'true' }, bar), el('b', { class: `num ${tone(v)}` }, signed(v)));
+    })),
+    rest.length > 0 && shown.length > 0 && el('div', { class: 'flow small rest' }, el('span', { class: 'dim' }, rest.every(isSame) ? L.othersSame(rest.length) : L.others(rest.length)), !rest.every(isSame) && el('b', { class: 'num dim' }, signed({ diff: left }))));
+}
+/** One category: the last six months, each up to the same day, and what was spent on it this month. */
+function usualSheet(u, v) {
+  const of = m => m.by.get(v.c) || 0, top = Math.max(v.avg, ...u.months.map(of)), name = (m, style) => C.dayDate(m + '-01').toLocaleDateString(L.locale, { month: style });
+  const line = el('div', { class: 'avg' }); line.style.setProperty('--h', v.avg / top);
+  const bars = u.months.map((m, i) => {
+    const bar = el('i'); bar.style.setProperty('--h', of(m) / top);
+    return el('div', { class: i === 5 ? 'now' : null }, el('span', { class: 'num' }, m.filled ? C.wholeNumber(of(m)) : '–'), bar, el('span', {}, cap(name(m.ym, 'short'))));
+  });
+  const list = u.months[5].list.filter(x => C.catOf(x) === v.c).sort((a, b) => b.cents - a.cents);
+  show(v.c.name, btn(L.back, trendsSheet, 'link quiet'), btn(L.done, close),
+    el('section', { class: 'card' }, el('div', { class: 'flow vs' }, el('span', { class: 'big num' }, whole(v.spent)), el('span', { class: `num ${tone(v)}` }, signed(v))),
+      el('p', { class: 'dim' }, L.usually(whole(v.avg), u.day)),
+      el('div', { class: 'months' }, bars, line),
+      el('p', { class: 'dim key' }, el('i'), el('span', {}, L.averageOf(new Intl.ListFormat(L.locale).format(u.base.map(m => name(m, 'long'))))))),
+    list.length > 0 && el('h3', {}, cap(monthName(u.months[5].ym))),
+    list.length > 0 && el('div', { class: 'card list' }, list.map(x => el('button', { class: 'entry', type: 'button', on: () => entrySheet('expense', x) },
+      el('span', { class: 'what' }, x.note || v.c.name, el('small', {}, dayName(x.date))), el('span', { class: 'num' }, money(x.cents))))));
+}
+
 // ---------- Expenses and Income ----------
 function dayName(s) {
   const y = new Date(); y.setDate(y.getDate() - 1);
@@ -158,6 +246,8 @@ function drawTabs() {
   if (!bar.childElementCount) bar.append(...TABS.map(([id, d]) => el('button', { type: 'button', 'data-tab': id, on: () => openTab(id) }, icon(d), L.tabs[id])));
   bar.style.setProperty('--i', TABS.findIndex(t => t[0] === tab));
   for (const b of bar.children) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  if (!$('trends')) $('add').before(el('button', { id: 'trends', type: 'button', 'aria-label': L.trends, on: trendsSheet }, futureIcon()));
+  $('trends').hidden = tab !== 'overview';
   $('add').setAttribute('aria-label', L.kinds[tab === 'income' ? 'income' : 'expense'].addLabel);
 }
 function render() {

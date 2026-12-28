@@ -1,5 +1,6 @@
 // All the text of the Italian version.
 const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+const months = k => k === 1 ? 'un mese' : `${['due', 'tre', 'quattro', 'cinque', 'sei'][k - 2]} mesi`;
 export const L = {
   locale: 'it-IT', alwaysComma: true, db: 'expenses-tracker', prefix: 'expenses.', fileName: 'GP7 Spese',
   tabs: { overview: 'Overview', expense: 'Spese', income: 'Entrate' },
@@ -12,6 +13,11 @@ export const L = {
   growth: 'Sul patrimonio', savedNow: 'Risparmiati questo mese', savedThen: 'Risparmiati nel mese',
   wealthBefore: 'Patrimonio prima', wealthAfter: 'Patrimonio dopo', setWealth: 'Imposta il patrimonio',
   byCategory: 'Spese per categoria', nothingSpent: m => `Nessuna spesa in ${m}.`,
+  usual: 'Rispetto al solito', asUsual: 'Come al solito', usualLine: (a, b, d) => `${a} spesi${d ? ` entro il giorno ${d}` : ''}, di solito ${b}`, usually: (m, d) => `Di solito ${m}${d ? ` entro il giorno ${d}` : ''}`,
+  othersSame: k => k === 1 ? "Un'altra categoria come al solito" : `Altre ${k} categorie come al solito`, others: k => k === 1 ? "Un'altra categoria" : `Altre ${k} categorie`, averageOf: m => `Media di ${m}`,
+  // Trends
+  trends: 'Andamento', noTrends: 'Ancora nessun dato da mostrare.', pace: 'Ritmo del mese', paceLine: (by, m) => `${by ? `entro il ${by} · ` : ''}di solito ${m}`, soFar: 'finora', wholeMonth: 'nel mese', thisMonth: 'Questo mese', forecast: 'Previsione', typical: 'Di solito',
+  savedOver: 'Risparmi nel tempo', onAverage: 'al mese in media', savedIn: (m, k) => `${m} risparmiati in ${months(k)}`, lostIn: (m, k) => `${m} spesi oltre le entrate in ${months(k)}`, inProgress: 'Mese ancora in corso',
   // Total savings
   wealth: 'Patrimonio', wealthTitle: 'Patrimonio iniziale', wealthMonth: "All'inizio di", wealthRemove: 'Rimuovi patrimonio', notSet: 'Non impostato', wealthSaved: 'Patrimonio salvato',
   // Entries

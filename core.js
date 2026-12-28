@@ -41,11 +41,13 @@ export const setting = {
 };
 export const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF'];
 export const currency = () => CURRENCIES.includes(setting.get('currency')) ? setting.get('currency') : 'EUR';
-export const money = cents => {
+export const money = (cents, more) => {
   const mark = decimalMark(), group = mark === ',' ? '.' : ',';
-  return new Intl.NumberFormat(L.locale, { style: 'currency', currency: currency(), useGrouping: 'always' }).formatToParts(cents / 100)
+  return new Intl.NumberFormat(L.locale, { style: 'currency', currency: currency(), useGrouping: 'always', ...more }).formatToParts(cents / 100)
     .map(p => p.type === 'decimal' ? mark : p.type === 'group' && /[.,]/.test(p.value) ? group : p.value).join('');
 };
+
+export const wholeNumber = cents => money(cents, { style: 'decimal', maximumFractionDigits: 0 });
 
 // ---------- Categories ----------
 // Removed ones stay as {deleted: true}, so restoring a backup doesn't bring the originals back.
@@ -93,6 +95,54 @@ export function overview(ym) {
     for (let m = shiftMonth(today().slice(0, 7), 1); m < ym; m = shiftMonth(m, 1)) before -= sum(planned(m));
   }
   return { income, spent, saved, before, after: before === null ? null : before + saved, growth: before > 0 ? saved / before : null };
+}
+
+// ---------- Compared to usual ----------
+const byHand = x => !/-\d{4}-\d{2}$/.test(x.id); // subscriptions add themselves, so they don't show that a month was filled in
+const euros = cents => Math.round(cents / 100) * 100;
+/**
+ * A month's spending against the average of the three months before it, in whole euros. The current month is compared up to
+ * today's date, and so are the others. Months nobody filled in are left out. Null when there is nothing to compare.
+ */
+export function usual(ym) {
+  const now = today(), current = ym === now.slice(0, 7), [y, m, d] = now.split('-').map(Number), day = current && d < new Date(y, m, 0).getDate() ? d : 31;
+  if (ym > now.slice(0, 7)) return null;
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const m = shiftMonth(ym, i - 5), all = inMonth(m, 'expense'), by = new Map(), list = all.filter(x => +x.date.slice(8) <= day);
+    for (const x of list) { const c = catOf(x); by.set(c, (by.get(c) || 0) + x.cents); }
+    return { ym: m, filled: all.some(byHand), list, by };
+  });
+  const last = months[5], base = months.slice(2, 5).filter(m => m.filled);
+  if (!last.filled || !base.length) return null;
+  const compare = of => { const spent = euros(of(last)), avg = euros(base.reduce((s, m) => s + of(m), 0) / base.length); return { spent, avg, diff: spent - avg }; };
+  const cats = [...new Set([last, ...base].flatMap(m => [...m.by.keys()]))].map(c => ({ c, ...compare(m => m.by.get(c) || 0) }))
+    .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff) || b.spent - a.spent);
+  return { day: day < 31 ? day : null, months, base: base.map(m => m.ym), total: compare(m => sum(m.list)), cats };
+}
+
+// ---------- Trends ----------
+/**
+ * How a month's spending adds up day by day, next to the usual months. For the month in progress it also estimates the total:
+ * what is already spent plus what is usually spent in the days that are left.
+ */
+export function pace(ym) {
+  const [y, m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate(), now = today(), open = ym === now.slice(0, 7) && +now.slice(8) < last, day = open ? +now.slice(8) : last;
+  const u = usual(ym), upTo = (list, d) => sum(list.filter(x => +x.date.slice(8) <= d)), all = inMonth(ym, 'expense'), line = (n, at) => Array.from({ length: n + 1 }, (_, d) => at(d));
+  const spent = upTo(all, day), own = line(day, d => upTo(all, d));
+  if (!u) return { open, day, last, spent, own, usual: null };
+  const base = u.base.map(b => inMonth(b, 'expense')), usually = line(last, d => d === last ? base.reduce((s, l) => s + sum(l), 0) / base.length : base.reduce((s, l) => s + upTo(l, d), 0) / base.length);
+  // Subscriptions still due this month are already saved with their date, so the estimate is never below them.
+  const total = euros(spent + Math.max(usually[last] - usually[day], sum(all) - spent)), avg = euros(usually[last]);
+  return { open, day, last, spent, own, usual: usually, total, avg, diff: total - avg };
+}
+/** What was saved in each of the six months up to this one. The average leaves out the month in progress. */
+export function savedOver(ym) {
+  const now = today(), months = Array.from({ length: 6 }, (_, i) => {
+    const m = shiftMonth(ym, i - 5), income = inMonth(m, 'income'), spent = inMonth(m, 'expense');
+    return { ym: m, filled: [...income, ...spent].some(byHand), open: m === now.slice(0, 7), saved: sum(income) - sum(spent) };
+  });
+  const filled = months.filter(m => m.filled), done = filled.filter(m => !m.open), total = list => list.reduce((s, m) => s + m.saved, 0);
+  return filled.length ? { months, count: filled.length, total: euros(total(filled)), average: done.length ? euros(total(done) / done.length) : null } : null;
 }
 
 // ---------- Storage (IndexedDB) ----------
