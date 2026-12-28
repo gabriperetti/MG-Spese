@@ -172,6 +172,7 @@ function render() {
   const note = notice();
   $('view').replaceChildren(
     el('header', {}, el('h1', {}, L.tabs[tab]), el('div', { class: 'row' },
+      tab === 'expense' && roundBtn(L.bankTitle, () => bankFile.click(), icon('bank')),
       tab === 'expense' && roundBtn(L.subs, subsSheet, icon('arrows-clockwise')),
       tab !== 'overview' && roundBtn(L.search, () => { query = ''; render().focus(); }, icon('magnifying-glass')),
       tab === 'overview' && roundBtn(L.backupSheet, backupSheet, icon('export')),
@@ -297,6 +298,54 @@ function subSheet(s) {
       catChips(live, cat, id => { cat = id; }),
       s && btn(L.stopSub, () => attempt(err, async () => { const undo = await C.removeSub(s.id); close(); toast(L.subStopped, undo); }), 'btn red')), save));
   if (!s) amount.focus();
+}
+
+// ---------- Bank movements ----------
+// One file picker for the whole session: the page behind it can be redrawn while it is open.
+const bankFile = el('input', { type: 'file', id: 'bankfile', accept: '.xls,.xlsx,.pdf,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', hidden: true });
+document.body.append(bankFile);
+bankFile.addEventListener('change', async () => {
+  const f = bankFile.files[0];
+  if (!f) return;
+  try {
+    const found = await C.readBank(await f.arrayBuffer());
+    found.rows.length ? bankSheet(found) : toast(L.nothingNew(found.known));
+  } catch (e) { toast(e.message === L.notBank ? L.notBank : L.bankFailed); }
+  bankFile.value = '';
+});
+function bankSheet({ rows, known, pending, unreadable, other, odd }) {
+  const err = errorLine(), sums = el('div', { class: 'card subtotal two' }), list = el('div'), add = btn('', () => attempt(err, async () => {
+    const chosen = rows.filter(r => r.on), undo = await C.addBank(rows);
+    if (chosen.length) month = chosen[0].date.slice(0, 7);
+    close(); toast(L.imported(chosen.length), undo); navigator.storage?.persist?.();
+  }));
+  let open = null;
+  const refresh = () => {
+    const on = rows.filter(r => r.on), of = kind => money(C.sum(on.filter(r => r.kind === kind)));
+    add.textContent = L.importN(on.length); add.disabled = !on.length;
+    sums.replaceChildren(...[[L.spent, of('expense'), 'red'], [L.income, of('income'), 'green']].map(([name, v, cls]) => el('div', {}, el('small', {}, name), el('div', { class: `total num ${cls}` }, v))));
+  };
+  const row = r => {
+    const c = C.catOf({ cat: r.cat, type: r.kind }), mark = badge(c);
+    if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
+    const why = r.twin ? L.already(r.twin.note || C.catOf(r.twin).name, money(r.twin.cents)) : r.own ? L.ownTransfer : r.skipped ? L.skippedBefore : null;
+    const line = el('div', { class: `pick${r.on ? '' : ' off'}` },
+      el('button', { type: 'button', class: 'tick', role: 'checkbox', 'aria-checked': String(r.on), 'aria-label': `${r.note} ${money(r.cents)}`, on: e => { r.on = !r.on; e.currentTarget.setAttribute('aria-checked', String(r.on)); line.classList.toggle('off', !r.on); refresh(); } }, icon('check')),
+      el('button', { type: 'button', class: 'entry', 'aria-expanded': String(open === r), on: () => { open = open === r ? null : r; draw(); } }, mark,
+        el('span', { class: 'what' }, r.note, el('small', {}, why || c.name)), el('span', { class: `num${r.kind === 'income' ? ' green' : ''}` }, (r.kind === 'income' ? '+' : '') + money(r.cents))));
+    // A new category goes to every movement from the same shop.
+    return open === r ? [line, el('div', { class: 'choose' }, catChips(C.liveCats(r.kind), c.id, id => { for (const o of rows) if (o.kind === r.kind && o.note === r.note) o.cat = id; open = null; draw(); }))] : [line];
+  };
+  const draw = () => {
+    const by = new Map();
+    for (const r of rows) by.set(r.date, [...(by.get(r.date) || []), r]);
+    const top = sheet.scrollTop;
+    list.replaceChildren(...[...by].map(([d, xs]) => el('section', {}, el('div', { class: 'dayhead' }, el('h2', {}, dayName(d))), el('div', { class: 'card list picks' }, xs.flatMap(row)))));
+    sheet.scrollTop = top;
+  };
+  const extra = [known && L.known(known), pending && L.pending(pending), unreadable && L.unreadable(unreadable), other && L.otherCoin(other), odd && L.odd(odd)].filter(Boolean).join(' · ');
+  refresh(); draw();
+  show(L.bankTitle, btn(L.cancel, close, 'link quiet'), add, err, sums, extra && el('p', { class: 'dim help' }, extra), list);
 }
 
 function wealthSheet(fromSettings) {

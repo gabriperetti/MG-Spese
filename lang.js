@@ -23,6 +23,11 @@ export const L = {
   saved: 'Modifiche salvate', added: m => `Aggiunta: ${m}`, saveFailed: 'Salvataggio non riuscito. Non è cambiato nulla: riprova.', undoFailed: 'Impossibile annullare.',
   // Subscriptions
   subs: 'Abbonamenti', perMonth: 'Ogni mese', perYear: 'Ogni anno', often: 'Frequenza', monthly: 'Mensile', yearly: 'Annuale', renewal: 'Prossimo rinnovo', addSub: 'Aggiungi abbonamento', newSub: 'Nuovo abbonamento', editSub: 'Modifica abbonamento', stopSub: 'Interrompi abbonamento', subStopped: 'Abbonamento interrotto', payDay: d => `Il giorno ${d}`, startsIn: m => `da ${m}`, dayOfMonth: 'Giorno del mese', startMonth: 'A partire da',
+  // Bank movements
+  interest: 'Interessi Revolut', ownTransfer: 'Tra i tuoi conti', otherCoin: k => `${k} in un'altra valuta`, odd: k => `${k} da controllare: non tornano col saldo`,
+  bankTitle: 'Importa movimenti', importN: k => k ? `Importa ${k}` : 'Importa', imported: k => `Importati: ${k}`, already: (name, m) => `Già presente: ${name} · ${m}`, skippedBefore: "Escluso l'ultima volta",
+  known: k => `${k} già importati`, pending: k => `${k} non ancora contabilizzati`, unreadable: k => `${k} illeggibili`, nothingNew: k => k ? `Niente di nuovo: ${k} già importati` : 'Nessun movimento in questo file.',
+  notBank: 'Questo file non è una lista movimenti di Isybank né un estratto conto Revolut.', bankFailed: 'Importazione non riuscita.',
   // Categories
   addCat: 'Aggiungi categoria', newCat: 'Nuova categoria', editCat: 'Modifica categoria', name: 'Nome', icon: 'Icona', catName: 'Nome della categoria', noName: 'Inserisci un nome.', nameTaken: 'Esiste già una categoria con questo nome.', removeCat: 'Rimuovi categoria', moveAndRemove: (what, to) => `Sposta ${what} in ${to} e rimuovi`,
   // Data

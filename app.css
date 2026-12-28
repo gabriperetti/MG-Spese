@@ -12,7 +12,7 @@ small{color:var(--dim);font-size:13px;font-weight:400}
 .row{display:flex;gap:10px;align-items:center}
 #view{overflow-x:clip;max-width:620px;margin:auto;padding:calc(var(--top) + 14px) 16px calc(var(--bot) + 180px)}
 header{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:16px;min-height:44px}
-h1{font-size:clamp(26px,8.6vw,32px);line-height:1.2;letter-spacing:-.02em}
+h1{font-size:clamp(20px,7.2vw,32px);line-height:1.2;letter-spacing:-.02em}
 header input{flex:1;min-width:0;height:44px;border:0;border-radius:12px;background:var(--fill);padding:0 14px}
 .round{width:44px;height:44px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-size:22px;line-height:1;flex:none}
 .link{color:var(--accent);font-weight:600;min-height:44px;padding:0 4px}.quiet{color:var(--dim);font-weight:400}
@@ -66,3 +66,9 @@ dialog:focus{outline:0}
 .subtotal{text-align:center}
 .two{display:flex;flex-wrap:wrap;justify-content:space-around;gap:10px 16px}.two .total{font-size:clamp(22px,7vw,28px)}
 .often button{flex:1;justify-content:center}
+header .row{gap:8px}@media(max-width:350px){h1{font-size:20px}header .row{gap:6px}header .round{width:40px;height:40px}}
+/* Bank movements */
+.picks>.pick{padding:0;gap:0;align-items:stretch}.pick .entry{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:9px 14px 9px 0;transition:opacity .2s}.pick.off .entry{opacity:.45}
+.tick{flex:none;width:52px;display:grid;place-items:center}.tick .ic{width:24px;height:24px;padding:5px;border-radius:50%;background:var(--accent);color:var(--on);stroke:currentColor;stroke-width:16}.tick[aria-checked=false] .ic{background:none;color:transparent;box-shadow:inset 0 0 0 2px #5a5a60}
+.picks>.choose{padding:8px 14px 0}.choose .chips{margin:0 0 10px}.choose .chips button{background:var(--fill)}.choose .chips [aria-pressed=true]{background:var(--accent)}
+.link:disabled{opacity:.4}
