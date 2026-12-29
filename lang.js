@@ -20,6 +20,11 @@ export const L = {
   savedOver: 'Risparmi nel tempo', onAverage: 'al mese in media', savedIn: (m, k) => `${m} risparmiati in ${months(k)}`, lostIn: (m, k) => `${m} spesi oltre le entrate in ${months(k)}`, inProgress: 'Mese ancora in corso',
   // Money to get back
   toGetBack: 'Da riavere', backFrom: 'Da chi', received: 'Ricevuto', totalOwed: 'Totale', nobody: 'Senza nome', ofTotal: m => `su ${m}`, gotSome: m => `${m} già ricevuti`, amountGot: 'Importo ricevuto', whichIncome: 'Quale entrata è?', addRefund: 'Aggiungi ai rimborsi', gotBack: m => `Ricevuti: ${m}`, badBack: m => `Inserisci un importo da riavere fino a ${m}.`,
+  // Projects
+  projects: 'Progetti', newOne: 'Nuovo', edit: 'Modifica', trips: 'Viaggi', otherProjects: 'Altri progetti', trip: 'Viaggio', project: 'Progetto', kindOfProject: 'Tipo', noProjects: 'Ancora nessun progetto.', tripName: 'Lisbona', projectName: 'NAS', planned: 'Importo previsto', choose: 'Scegli le spese', removeProject: 'Elimina progetto', projectRemoved: 'Progetto eliminato, le spese restano',
+  inDays: k => k === 1 ? 'domani' : `tra ${k} giorni`, underway: 'in corso', since: m => `Da ${m}`, aDay: m => `${m} al giorno`, ofPlan: m => `su ${m} previsti`, leftPlan: m => `restano ${m}`, overPlan: m => `${m} in più`,
+  byDay: 'Giorno per giorno', byWeek: 'Settimana per settimana', byYear: 'Anno per anno', before: 'Prima', after: 'Dopo', whereWent: 'Per categoria', biggestFirst: 'Dalla più cara',
+  noLimit: 'Facoltativo', selected: k => n(k, 'selezionata', 'selezionate'), inThis: 'Già nel progetto', alreadyIn: name => `Già in ${name}`, showMore: 'Mostra altre', nothingHere: 'Nessun risultato.',
   // Year in review
   yourYear: y => `Il tuo ${y}`, yearTitle: 'Il tuo anno', soFarYear: y => `${y} finora`, prevYear: 'Anno precedente', nextYear: 'Anno successivo', monthsOf: k => `${n(k, 'mese', 'mesi')} su 12`, savedYear: 'Risparmiati', earned: 'Entrate', spentYear: 'Uscite', byMonth: 'Mese per mese', best: 'Migliore', worst: 'Più difficile', topCats: 'Categorie principali', mostVisited: 'I più visitati', times: k => n(k, 'volta', 'volte'), biggest: 'Spesa più grande', perDay: 'Media al giorno',
   // Total savings

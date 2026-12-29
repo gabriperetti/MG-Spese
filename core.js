@@ -111,8 +111,7 @@ export const allOwed = () => [...entries.values()].filter(x => owed(x) > 0).sort
 export const people = () => [...new Set([...entries.values()].filter(x => x.back?.from).sort((a, b) => b.updatedAt - a.updatedAt).map(x => x.back.from))].slice(0, 6);
 /** Incomes that could be this money: the same amount, or the person's name in the text. `free` is what no other expense uses. */
 export function paidBy(x, cents) {
-  const used = new Map(), name = plain(x.back.from);
-  for (const e of entries.values()) for (const l of e.back?.links || []) used.set(l.id, (used.get(l.id) || 0) + l.cents);
+  const used = linked(), name = plain(x.back.from);
   return [...entries.values()].filter(e => kindOf(e) === 'income' && e.date >= x.date).map(e => ({ e, free: e.cents - (used.get(e.id) || 0) }))
     .filter(({ e, free }) => free > 0 && (free === cents || (name.length > 2 && ` ${plain(e.note)} `.includes(` ${name} `))))
     .sort((a, b) => (b.free === cents) - (a.free === cents) || newestFirst(b.e, a.e)).slice(0, 3);
@@ -129,6 +128,88 @@ function okBack(b, cents) {
   return { cents: Math.min(b.cents, cents), from: str(b.from, 40), links: (Array.isArray(b.links) ? b.links : []).filter(l => okId(l?.id) && Number.isInteger(l.cents) && l.cents > 0).slice(0, 50).map(l => ({ id: l.id, cents: l.cents })) };
 }
 
+// ---------- Projects ----------
+// {id, name, icon, plan, from, to, createdAt, picked, updatedAt}. Only trips have dates. An entry belongs to at most one project,
+// through its own `proj`; when a project is deleted its entries stay. `picked` is when expenses were last chosen.
+const okProject = p => okId(p?.id) && typeof p.name === 'string' && !!p.name && (p.plan === undefined || (Number.isInteger(p.plan) && p.plan > 0 && p.plan <= MAX)) && (p.from === undefined ? p.to === undefined : isDay(p.from) && isDay(p.to) && p.from <= p.to);
+let read = ['', new Map()];
+const projectMap = () => {
+  const raw = setting.get('projects', '[]');
+  if (raw !== read[0]) { let list = []; try { list = JSON.parse(raw).filter(okProject); } catch { /* Unreadable: none */ } read = [raw, new Map(list.map(p => [p.id, p]))]; }
+  return read[1];
+};
+export const projects = () => [...projectMap().values()];
+const setProjects = list => setting.set('projects', JSON.stringify(list));
+export const projectOf = x => x.proj && projectMap().get(x.proj) || null;
+export const dayCount = (a, b) => Math.round((dayDate(b) - dayDate(a)) / 864e5);
+/** How much of each income has already gone to money to get back. */
+function linked() {
+  const used = new Map();
+  for (const e of entries.values()) for (const l of e.back?.links || []) used.set(l.id, (used.get(l.id) || 0) + l.cents);
+  return used;
+}
+/** What an entry counts for in a project: an expense without the part to get back, an income without what paid that part back. */
+export function worth() {
+  const used = linked();
+  return x => kindOf(x) === 'income' ? Math.max(0, x.cents - (used.get(x.id) || 0)) : net(x);
+}
+export function saveProject({ id, name, icon, plan, from, to }) {
+  const old = projectMap().get(id), t = Date.now();
+  const p = { id: id || crypto.randomUUID(), name, icon, ...(plan && { plan }), ...(from && { from, to }), createdAt: old?.createdAt || t, ...(old?.picked && { picked: old.picked }), updatedAt: t };
+  setProjects([...projects().filter(o => o.id !== p.id), p]);
+  return p;
+}
+/** Deletes a project but none of its entries. Returns an undo. */
+export function removeProject(id) {
+  const p = projectMap().get(id);
+  setProjects(projects().filter(o => o.id !== id));
+  return () => setProjects([...projects().filter(o => o.id !== id), p]);
+}
+/** Entries that could be in a trip because of their date: spent during it, not a subscription and not in another project. */
+export const suits = (p, x) => !!p.from && x.date >= p.from && x.date <= p.to && kindOf(x) === 'expense' && byHand(x) && catOf(x).id !== 'subscriptions' && !projectOf(x);
+/** What starts ticked: what is already in, plus, for a trip, what suits it and arrived since the last choice. */
+export const ticked = p => new Set([...entries.values()].filter(x => x.proj === p.id || (suits(p, x) && x.createdAt > (p.picked || 0))).map(x => x.id));
+/** Makes the chosen entries, and only those, part of the project. */
+export async function choose(id, chosen) {
+  const t = Date.now(), put = [];
+  for (const x of entries.values()) {
+    if (chosen.has(x.id) && !projectOf(x)) put.push({ ...x, proj: id, updatedAt: t });
+    else if (!chosen.has(x.id) && x.proj === id) { const { proj, ...rest } = x; put.push({ ...rest, updatedAt: t }); }
+  }
+  if (put.length) await commit({ put });
+  setProjects(projects().map(p => p.id === id ? { ...p, picked: t, updatedAt: t } : p));
+}
+/** Everything a project's page shows. */
+export function projectSums(p) {
+  const value = worth(), list = [...entries.values()].filter(x => x.proj === p.id).sort(newestFirst), out = list.filter(x => kindOf(x) === 'expense'), now = today();
+  const add = xs => xs.reduce((s, x) => s + value(x), 0), spent = add(out), income = add(list.filter(x => kindOf(x) === 'income')), by = new Map();
+  for (const x of out) if (value(x)) by.set(catOf(x), (by.get(catOf(x)) || 0) + value(x));
+  const there = p.from ? add(out.filter(x => x.date >= p.from && x.date <= p.to)) : 0, end = p.to > now ? now : p.to;
+  return { list, value, spent, income, cost: spent - income, owed: out.reduce((s, x) => s + owed(x), 0), cats: [...by].sort((a, b) => b[1] - a[1]), perDay: there && p.from <= now ? there / (dayCount(p.from, end) + 1) : 0, steps: steps(p, out, add) };
+}
+/** The chart: a trip by day, week or month depending on how long it is, with what was paid before and after; a project by month. */
+function steps(p, out, add) {
+  if (!out.length) return [];
+  const all = out.map(x => x.date).sort(), length = p.from ? dayCount(p.from, p.to) + 1 : 0, cols = [], within = (a, b) => add(out.filter(x => x.date >= a && x.date <= b));
+  if (length && length <= 98) {
+    const by = length <= 14 ? 1 : 7;
+    for (let i = 0; i < length; i += by) { const d = dayDate(p.from), e = dayDate(p.from); d.setDate(d.getDate() + i); e.setDate(e.getDate() + Math.min(length, i + by) - 1); cols.push({ day: ymd(d), by, cents: within(ymd(d), ymd(e)) }); }
+  } else {
+    const first = (p.from || all[0]).slice(0, 7), last = (p.to || all.at(-1)).slice(0, 7), many = (+last.slice(0, 4) - +first.slice(0, 4)) * 12 + +last.slice(5) - +first.slice(5) >= 12;
+    if (many) for (let y = +first.slice(0, 4); y <= +last.slice(0, 4); y++) cols.push({ day: `${y}-01-01`, by: 'year', cents: add(out.filter(x => x.date.startsWith(y) && (!p.from || (x.date >= p.from && x.date <= p.to)))) });
+    else for (let m = first; m <= last; m = shiftMonth(m, 1)) cols.push({ day: m + '-01', by: 'month', cents: add(out.filter(x => x.date.startsWith(m) && (!p.from || (x.date >= p.from && x.date <= p.to)))) });
+  }
+  if (p.from) {
+    const before = within('', shiftDay(p.from, -1)), after = within(shiftDay(p.to, 1), '9999');
+    if (before) cols.unshift({ by: 'before', cents: before });
+    if (after) cols.push({ by: 'after', cents: after });
+  }
+  return cols;
+}
+const shiftDay = (s, by) => { const d = dayDate(s); d.setDate(d.getDate() + by); return ymd(d); };
+/** A month's everyday expenses: what belongs to a project would distort the comparison with other months. */
+const everyday = ym => inMonth(ym, 'expense').filter(x => !projectOf(x));
+
 // ---------- Compared to usual ----------
 const byHand = x => !/-\d{4}-\d{2}$/.test(x.id); // subscriptions add themselves, so they don't show that a month was filled in
 const euros = cents => Math.round(cents / 100) * 100;
@@ -140,7 +221,7 @@ export function usual(ym) {
   const now = today(), current = ym === now.slice(0, 7), [y, m, d] = now.split('-').map(Number), day = current && d < new Date(y, m, 0).getDate() ? d : 31;
   if (ym > now.slice(0, 7)) return null;
   const months = Array.from({ length: 6 }, (_, i) => {
-    const m = shiftMonth(ym, i - 5), all = inMonth(m, 'expense'), by = new Map(), list = all.filter(x => +x.date.slice(8) <= day);
+    const m = shiftMonth(ym, i - 5), all = everyday(m), by = new Map(), list = all.filter(x => +x.date.slice(8) <= day);
     for (const x of list) if (net(x)) { const c = catOf(x); by.set(c, (by.get(c) || 0) + net(x)); }
     return { ym: m, filled: all.some(byHand), list, by };
   });
@@ -159,10 +240,10 @@ export function usual(ym) {
  */
 export function pace(ym) {
   const [y, m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate(), now = today(), open = ym === now.slice(0, 7) && +now.slice(8) < last, day = open ? +now.slice(8) : last;
-  const u = usual(ym), upTo = (list, d) => netSum(list.filter(x => +x.date.slice(8) <= d)), all = inMonth(ym, 'expense'), line = (n, at) => Array.from({ length: n + 1 }, (_, d) => at(d));
+  const u = usual(ym), upTo = (list, d) => netSum(list.filter(x => +x.date.slice(8) <= d)), all = everyday(ym), line = (n, at) => Array.from({ length: n + 1 }, (_, d) => at(d));
   const spent = upTo(all, day), own = line(day, d => upTo(all, d));
   if (!u) return { open, day, last, spent, own, usual: null };
-  const base = u.base.map(b => inMonth(b, 'expense')), usually = line(last, d => d === last ? base.reduce((s, l) => s + netSum(l), 0) / base.length : base.reduce((s, l) => s + upTo(l, d), 0) / base.length);
+  const base = u.base.map(everyday), usually = line(last, d => d === last ? base.reduce((s, l) => s + netSum(l), 0) / base.length : base.reduce((s, l) => s + upTo(l, d), 0) / base.length);
   // Subscriptions still due this month are already saved with their date, so the estimate is never below them.
   const total = euros(spent + Math.max(usually[last] - usually[day], netSum(all) - spent)), avg = euros(usually[last]);
   return { open, day, last, spent, own, usual: usually, total, avg, diff: total - avg };
@@ -245,7 +326,7 @@ export async function load() {
 // ---------- Changes ----------
 export async function saveEntry(kind, { id, cents, cat, note, date, back }) {
   const old = entries.get(id), t = Date.now();
-  const x = { id: id || crypto.randomUUID(), cents, cat, note, date, createdAt: old?.createdAt || t, updatedAt: t, ...(kind === 'income' && { type: 'income' }), ...(back && { back: { ...back, links: old?.back?.links || [] } }) };
+  const x = { id: id || crypto.randomUUID(), cents, cat, note, date, createdAt: old?.createdAt || t, updatedAt: t, ...(kind === 'income' && { type: 'income' }), ...(back && { back: { ...back, links: old?.back?.links || [] } }), ...(old?.proj && { proj: old.proj }) };
   await commit({ put: [x] });
   return x;
 }
@@ -600,7 +681,7 @@ export async function readBank(buf) {
 }
 /** Adds the chosen rows. The others are remembered, so the next file leaves them out too. Returns an undo. */
 export async function addBank(rows) {
-  const t = Date.now(), put = rows.filter(r => r.on).map((r, i) => ({ id: r.id, cents: r.cents, cat: r.cat, note: r.note, date: r.date, createdAt: r.old?.createdAt || t - i, updatedAt: t, ...(r.kind === 'income' && { type: 'income' }) })), before = seenBefore();
+  const t = Date.now(), put = rows.filter(r => r.on).map((r, i) => ({ id: r.id, cents: r.cents, cat: r.cat, note: r.note, date: r.date, createdAt: r.old?.createdAt || t - i, updatedAt: t, ...(r.kind === 'income' && { type: 'income' }), ...(r.old?.proj && { proj: r.old.proj }) })), before = seenBefore();
   await commit({ put });
   setting.set('bankSeen', JSON.stringify([...new Set([...before, ...rows.map(r => r.id)])].slice(-3000)));
   return async () => { const olds = rows.filter(r => r.on && r.old).map(r => r.old); await commit({ del: put.map(x => x.id).filter(id => !olds.some(o => o.id === id)), put: olds }); setting.set('bankSeen', JSON.stringify(before)); };
@@ -609,7 +690,7 @@ export async function addBank(rows) {
 // ---------- Backup ----------
 export const between = (from, to) => [...entries.values()].filter(x => x.date >= from && x.date <= to).sort(newestFirst);
 /** Everything, or only the given entries. Restoring adds to what is there, so a partial backup never removes anything. */
-export const backup = (list = [...entries.values()]) => JSON.stringify({ app: 'gp7-expenses', version: 2, exportedAt: new Date().toISOString(), currency: currency(), start: start(), subs: subs(), categories: [...cats.values()], entries: list }, null, 1);
+export const backup = (list = [...entries.values()]) => JSON.stringify({ app: 'gp7-expenses', version: 2, exportedAt: new Date().toISOString(), currency: currency(), start: start(), subs: subs(), projects: projects(), categories: [...cats.values()], entries: list }, null, 1);
 
 const str = (s, max) => typeof s === 'string' ? s.trim().slice(0, max) : '';
 const time = n => Number.isFinite(n) && n >= 0 ? n : 0;
@@ -635,6 +716,7 @@ export async function restore(text) {
     const old = entries.get(x.id), next = { id: x.id, cents: x.cents, cat: str(x.cat, 64), note: str(x.note, 80), date: x.date, createdAt: time(x.createdAt), updatedAt: time(x.updatedAt), ...(x.type === 'income' && { type: 'income' }) };
     const back = kindOf(next) === 'expense' && okBack(x.back, x.cents);
     if (back) next.back = back;
+    if (okId(x.proj)) next.proj = x.proj;
     if (old && old.updatedAt >= next.updatedAt) continue;
     old ? updated++ : added++;
     put.set(x.id, next);
@@ -657,6 +739,13 @@ export async function restore(text) {
     mine.set(s.id, { ...(old && old.updatedAt >= s.updatedAt ? old : s), made });
   }
   setSubs([...mine.values()]);
+  const plans = new Map(projects().map(p => [p.id, p]));
+  for (const x of Array.isArray(root.projects) ? root.projects : []) {
+    const p = { id: x?.id, name: str(x?.name, 40), icon: str(x?.icon, 30), ...(x?.plan !== undefined && { plan: x.plan }), ...(x?.from !== undefined && { from: x.from, to: x.to }), createdAt: time(x?.createdAt), ...(x?.picked && { picked: time(x.picked) }), updatedAt: time(x?.updatedAt) };
+    if (!okProject(p)) skipped++;
+    else if (!(plans.get(p.id)?.updatedAt >= p.updatedAt)) plans.set(p.id, p);
+  }
+  setProjects([...plans.values()]);
   await addDue();
   return { added, updated, skipped };
 }

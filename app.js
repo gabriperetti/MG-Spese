@@ -1,6 +1,6 @@
 import * as C from './core.js';
 import { L } from './lang.js';
-import { ICONS, PICKER } from './icons.js';
+import { ICONS, PICKER, PROJECT_ICONS } from './icons.js';
 const { setting, money } = C;
 const $ = id => document.getElementById(id);
 /** Builds an element. Text is always added as text, never as HTML. */
@@ -213,6 +213,118 @@ function usualSheet(u, v) {
       el('span', { class: 'what' }, x.note || v.c.name, el('small', {}, dayName(x.date))), el('span', { class: 'num' }, money(C.net(x)))))));
 }
 
+// ---------- Projects ----------
+const dayRange = (a, b) => {
+  const year = a.slice(0, 4) === C.today().slice(0, 4) && b.slice(0, 4) === a.slice(0, 4) ? undefined : 'numeric';
+  return new Intl.DateTimeFormat(L.locale, { day: 'numeric', month: 'short', year }).formatRange(C.dayDate(a), C.dayDate(b));
+};
+const projectIcon = p => PROJECT_ICONS.includes(p.icon) ? p.icon : p.from ? 'airplane-tilt' : 'hammer';
+const minus = s => s.replace('-', '−');
+/** The page behind the brush button. Trips come first, the next or latest at the top; the others follow by latest expense. */
+function projectsSheet() {
+  const all = C.projects().map(p => ({ p, s: C.projectSums(p) })), now = C.today(), last = v => v.s.list[0]?.date || C.ymd(new Date(v.p.createdAt));
+  const group = (title, list) => list.length > 0 && el('section', {}, el('h3', {}, title), el('div', { class: 'card list' }, list.map(({ p, s }) => {
+    const mark = el('span', { class: 'badge teal', 'aria-hidden': 'true' }, icon(projectIcon(p)));
+    return el('button', { class: 'entry', type: 'button', on: () => projectSheet(p.id) }, mark, el('span', { class: 'what' }, p.name, el('small', {}, p.from ? [dayRange(p.from, p.to), tripState(p, now)].filter(Boolean).join(' · ') : L.kinds.expense.count(s.list.filter(x => C.kindOf(x) === 'expense').length))), el('span', { class: 'num' }, minus(whole(s.cost))));
+  })));
+  const by = f => (a, b) => f(a) < f(b) ? 1 : -1;
+  show(L.projects, btn(L.newOne, () => projectForm()), btn(L.done, close),
+    group(L.trips, all.filter(v => v.p.from).sort(by(v => v.p.from))), group(L.otherProjects, all.filter(v => !v.p.from).sort(by(last))),
+    !all.length && el('p', { class: 'empty' }, L.noProjects));
+}
+const tripState = (p, now) => p.from > now ? L.inDays(C.dayCount(now, p.from)) : p.to >= now ? L.underway : null;
+function projectSheet(id) {
+  const p = C.projects().find(o => o.id === id);
+  if (!p) return projectsSheet();
+  const s = C.projectSums(p), now = C.today(), out = s.list.filter(x => C.kindOf(x) === 'expense'), first = out.at(-1)?.date, left = p.plan - s.cost, over = left < 0;
+  const right = p.from ? tripState(p, now) || (s.perDay ? L.aDay(whole(s.perDay)) : null) : L.kinds.expense.count(out.length);
+  const fill = el('i', { class: over ? 'over' : null }); fill.style.width = Math.min(100, Math.max(0, s.cost / p.plan * 100)) + '%';
+  const stat = (name, value, cls) => el('div', {}, el('small', {}, name), el('span', { class: `num ${cls || ''}` }, whole(value)));
+  const top = el('section', { class: 'card project' },
+    el('div', { class: 'flow small' }, el('span', { class: 'dim' }, p.from ? dayRange(p.from, p.to) : first ? L.since(C.dayDate(first).toLocaleDateString(L.locale, { month: 'long', year: first.slice(0, 4) === now.slice(0, 4) ? undefined : 'numeric' })) : ''), right && el('span', { class: 'dim' }, right)),
+    el('div', { class: 'total num' }, minus(whole(s.cost))),
+    p.plan && el('div', { class: 'meter', role: 'progressbar', 'aria-label': L.planned, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(Math.min(100, Math.max(0, s.cost / p.plan * 100))) }, fill),
+    p.plan && el('div', { class: 'flow small' }, el('span', { class: 'dim' }, L.ofPlan(whole(p.plan))), el('span', { class: over ? 'down' : 'dim' }, (over ? L.overPlan : L.leftPlan)(whole(Math.abs(left))))),
+    s.income > 0 && el('div', { class: 'pair wealth' }, stat(L.spentYear, s.spent), stat(L.income, s.income, 'up')),
+    s.owed > 0 && el('div', { class: 'flow small rest' }, el('span', { class: 'dim' }, L.toGetBack), el('span', { class: 'num owed' }, money(s.owed))));
+  // Biggest first for a project, by date for a trip; income goes last.
+  const list = p.from ? s.list : [...s.list].sort((a, b) => (C.kindOf(a) === 'income') - (C.kindOf(b) === 'income') || s.value(b) - s.value(a));
+  show(p.name, btn(L.back, projectsSheet, 'link quiet'), btn(L.edit, () => projectForm(p)), top,
+    btn(L.choose, () => chooseSheet(p), 'btn accent choose-btn'), stepsCard(p, s.steps),
+    p.from && s.cats.length > 1 && el('section', { class: 'card' }, el('h2', { class: 'title' }, L.whereWent), el('div', { class: 'tops' }, s.cats.map(([c, cents]) => {
+      const bar = el('i'); bar.style.width = cents / s.cats[0][1] * 100 + '%'; bar.style.background = colorOf(c);
+      return el('div', {}, el('span', {}, c.name), el('b', { class: 'num' }, whole(cents)), bar);
+    }))),
+    list.length > 0 && el('h3', {}, p.from ? L.spent : L.biggestFirst),
+    list.length > 0 && el('div', { class: 'card list' }, list.map(x => el('button', { class: 'entry', type: 'button', on: () => entrySheet(C.kindOf(x), x, () => projectSheet(id)) },
+      el('span', { class: 'what' }, x.note || C.catOf(x).name, el('small', {}, dayName(x.date))), worthOf(x, s.value)))));
+}
+const worthOf = (x, value) => el('span', { class: `num${C.kindOf(x) === 'income' ? ' green' : ''}` }, (C.kindOf(x) === 'income' ? '+' : '') + money(value(x)), value(x) < x.cents && el('small', {}, L.ofTotal(money(x.cents))));
+function stepsCard(p, cols) {
+  if (cols.length < 2) return;
+  const top = Math.max(...cols.map(c => c.cents)) || 1, few = cols.length <= 9, unit = cols.find(c => c.day).by, days = cols.filter(c => c.day).length;
+  const label = c => c.by === 'before' ? L.before : c.by === 'after' ? L.after : c.by === 'year' ? c.day.slice(0, 4) : cap(C.dayDate(c.day).toLocaleDateString(L.locale, c.by === 'month' ? { month: few ? 'short' : 'narrow' } : c.by === 7 ? { day: 'numeric', month: 'numeric' } : days <= 7 ? { weekday: 'short' } : { day: 'numeric' }));
+  return el('section', { class: 'card' }, el('h2', { class: 'title' }, unit === 1 ? L.byDay : unit === 7 ? L.byWeek : unit === 'year' ? L.byYear : L.byMonth), el('div', { class: `steps${few ? '' : ' many'}` }, cols.map(c => {
+    const bar = el('i', { class: c.day ? null : 'aside' }); bar.style.height = Math.max(2, Math.round(c.cents / top * 90)) + 'px';
+    return el('div', {}, el('span', { class: 'num' }, few || c.cents === top ? C.wholeNumber(c.cents) : ''), bar, el('span', {}, label(c)));
+  })));
+}
+function segments(label, options, chosen, pick) {
+  const seg = el('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([v, text]) => el('button', { type: 'button', 'aria-pressed': String(v === chosen), on: e => { for (const o of seg.children) o.setAttribute('aria-pressed', String(o === e.currentTarget)); pick(v); } }, text)));
+  return seg;
+}
+function projectForm(p) {
+  let trip = p ? !!p.from : true, icn = p ? projectIcon(p) : null;
+  const err = errorLine(), name = el('input', { id: 'projname', maxlength: 40, autocomplete: 'off', value: p?.name || '' }), plan = el('input', { id: 'projplan', inputmode: 'decimal', autocomplete: 'off', placeholder: L.noLimit, value: p?.plan ? C.plainAmount(p.plan) : '' });
+  const from = el('input', { id: 'projfrom', type: 'date', value: p?.from || C.today() }), to = el('input', { id: 'projto', type: 'date', value: p?.to || C.today() }), dates = [el('label', {}, L.from, from), el('label', {}, L.to, to)];
+  // Moving the first day past the last one moves both.
+  from.addEventListener('change', () => { if (from.value > to.value) to.value = from.value; });
+  const grid = el('div', { class: 'icons', role: 'group', 'aria-label': L.icon }, PROJECT_ICONS.map(k => el('button', { type: 'button', 'data-icon': k, 'aria-label': k.replaceAll('-', ' '), on: () => { icn = k; fill(); } }, icon(k))));
+  const fill = () => { for (const d of dates) d.hidden = !trip; name.placeholder = trip ? L.tripName : L.projectName; for (const b of grid.children) b.setAttribute('aria-pressed', String(b.dataset.icon === (icn || (trip ? 'airplane-tilt' : 'hammer')))); };
+  fill();
+  const save = () => {
+    const v = name.value.trim(), cents = plan.value.trim() ? C.parseAmount(plan.value) : undefined;
+    if (!v) { err.textContent = L.noName; name.focus(); return; }
+    if (trip && !(from.value && to.value)) { err.textContent = L.badDate; return; }
+    if (trip && from.value > to.value) { err.textContent = L.badPeriod; return; }
+    if (cents === null) { err.textContent = L.badAmount(C.plainAmount(70000)); plan.focus(); return; }
+    attempt(err, async () => { projectSheet(C.saveProject({ id: p?.id, name: v, icon: icn || (trip ? 'airplane-tilt' : 'hammer'), plan: cents, ...(trip && { from: from.value, to: to.value }) }).id); navigator.storage?.persist?.(); });
+  };
+  show(p ? L.edit : L.newOne, btn(L.cancel, () => p ? projectSheet(p.id) : projectsSheet(), 'link quiet'), btn(p ? L.save : L.create, save),
+    onSubmit(el('form', {}, segments(L.kindOfProject, [[true, L.trip], [false, L.project]], trip, v => { trip = v; fill(); }), err,
+      el('div', { class: 'card fields' }, el('label', {}, L.name, name), ...dates, el('label', {}, L.planned, plan)), grid,
+      p && btn(L.removeProject, () => attempt(err, async () => { const undo = C.removeProject(p.id); close(); toast(L.projectRemoved, undo); }), 'btn red')), save));
+}
+/** Ticks entries of the history into a project, like the bank import does with a file. */
+function chooseSheet(p) {
+  const PAGE = 100, chosen = C.ticked(p), was = new Set([...C.entries.values()].filter(x => x.proj === p.id).map(x => x.id)), value = C.worth(), inDates = x => x.date >= p.from && x.date <= p.to;
+  const err = errorLine(), count = el('span', { role: 'status' }), total = el('b', { class: 'num' }), list = el('div');
+  const every = [...C.entries.values()].filter(x => value(x) > 0 || chosen.has(x.id)).sort(C.newestFirst);
+  let near = !!p.from && every.some(inDates), limit = PAGE;
+  const input = el('input', { type: 'search', class: 'searchbox', 'aria-label': L.search, placeholder: L.search, autocomplete: 'off' });
+  const refresh = () => { const on = every.filter(x => chosen.has(x.id)); count.textContent = L.selected(on.length); total.textContent = minus(money(on.reduce((s, x) => s + (C.kindOf(x) === 'income' ? -value(x) : value(x)), 0))); };
+  const row = (x, dated) => {
+    const c = C.catOf(x), other = C.projectOf(x), taken = other && other.id !== p.id, mark = badge(c), on = chosen.has(x.id);
+    if (!C.isFallback(c.id)) mark.style.color = colorOf(c);
+    return el('button', { type: 'button', class: `entry option${on ? '' : ' off'}`, role: 'checkbox', 'aria-checked': String(on), disabled: !!taken, on: e => {
+      const b = e.currentTarget, v = !chosen.has(x.id); v ? chosen.add(x.id) : chosen.delete(x.id); b.setAttribute('aria-checked', String(v)); b.classList.toggle('off', !v); refresh();
+    } }, el('span', { class: 'dot' }, icon('check')), mark, el('span', { class: 'what' }, x.note || c.name, (taken || dated || x.note) && el('small', {}, taken ? L.alreadyIn(other.name) : dated ? dayName(x.date) : c.name)), worthOf(x, value));
+  };
+  const draw = () => {
+    const q = input.value.trim(), hits = q && new Set([...C.search(q, 'expense'), ...C.search(q, 'income')]), shown = every.filter(x => (!hits || hits.has(x)) && (!near || inDates(x)));
+    // In the whole history, what is already in the project comes first, so it is easy to take out.
+    const mine = near ? [] : shown.filter(x => was.has(x.id)), rest = near ? shown : shown.filter(x => !was.has(x.id)), by = new Map();
+    for (const x of rest.slice(0, limit)) by.set(x.date, [...(by.get(x.date) || []), x]);
+    list.replaceChildren(...(mine.length ? [el('section', {}, el('h3', {}, L.inThis), el('div', { class: 'card list' }, mine.map(x => row(x, true))))] : []),
+      ...[...by].map(([d, xs]) => el('section', {}, el('h3', {}, dayName(d)), el('div', { class: 'card list' }, xs.map(x => row(x))))),
+      ...(rest.length > limit ? [btn(L.showMore, () => { limit += PAGE; draw(); }, 'btn accent')] : []), ...(shown.length ? [] : [el('p', { class: 'empty' }, L.nothingHere)]));
+  };
+  input.addEventListener('input', () => { limit = PAGE; draw(); });
+  refresh(); draw();
+  show(p.name, btn(L.cancel, () => projectSheet(p.id), 'link quiet'), btn(L.save, () => attempt(err, async () => { await C.choose(p.id, chosen); render(); projectSheet(p.id); })), err, input,
+    near && segments(L.period, [[true, dayRange(p.from, p.to)], [false, L.all]], true, v => { near = v; limit = PAGE; draw(); }), el('div', { class: 'flow small picked' }, count, total), list);
+}
+
 // ---------- Expenses and Income ----------
 function dayName(s) {
   const y = new Date(); y.setDate(y.getDate() - 1);
@@ -282,7 +394,8 @@ function drawTabs() {
   bar.style.setProperty('--i', TABS.findIndex(t => t[0] === tab));
   for (const b of bar.children) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   if (!$('trends')) $('add').before(el('button', { id: 'trends', type: 'button', 'aria-label': L.trends, on: trendsSheet }, futureIcon()));
-  $('trends').hidden = tab !== 'overview';
+  if (!$('projects')) $('add').after(el('button', { id: 'projects', type: 'button', 'aria-label': L.projects, on: projectsSheet }, icon('paint-brush')));
+  $('trends').hidden = $('projects').hidden = tab !== 'overview';
   $('add').setAttribute('aria-label', L.kinds[tab === 'income' ? 'income' : 'expense'].addLabel);
 }
 function render() {
@@ -357,7 +470,8 @@ function catChips(list, chosen, pick) {
   }));
   return chips;
 }
-function entrySheet(kind, x) {
+/** `after` shows the page this one was opened from, instead of closing. */
+function entrySheet(kind, x, after) {
   const t = L.kinds[kind], [field, amount] = amountField(x?.cents);
   const note = el('input', { id: 'note', maxlength: 80, autocomplete: 'off', placeholder: L.optional, value: x?.note || '' });
   const date = el('input', { id: 'date', type: 'date', value: x?.date || C.today() });
@@ -374,6 +488,7 @@ function entrySheet(kind, x) {
     attempt(err, async () => {
       const s = await C.saveEntry(kind, { id: x?.id, cents, cat, note: note.value.trim(), date: date.value, back: owe });
       if (!x) setting.set(lastKey, cat);
+      if (after) { render(); after(); return; }
       month = s.date.slice(0, 7); close();
       const row = document.querySelector(`[data-id="${s.id}"]`); if (row) appear([row], 0, 14);
       toast(x ? L.saved : L.added(money(cents)), x ? () => C.putBack(x) : () => C.removeEntry(s.id));
@@ -383,7 +498,7 @@ function entrySheet(kind, x) {
   const f = onSubmit(el('form', {}, field, err, chips,
     el('div', { class: 'card fields' }, el('label', {}, L.note, note), el('label', {}, L.date, date)), ...(back?.nodes || []),
     x && btn(t.remove, () => attempt(err, async () => { await C.removeEntry(x.id); close(); toast(t.removed, () => C.putBack(x)); }), 'btn red')), save);
-  show(x ? t.edit : t.new, btn(L.cancel, close, 'link quiet'), btn(x ? L.save : L.add, save), f);
+  show(x ? t.edit : t.new, btn(L.cancel, after || close, 'link quiet'), btn(x ? L.save : L.add, save), f);
   form = x ? null : date;
   if (!x) amount.focus();
 }
