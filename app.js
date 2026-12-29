@@ -224,7 +224,7 @@ const minus = s => s.replace('-', '−');
 function projectsSheet() {
   const all = C.projects().map(p => ({ p, s: C.projectSums(p) })), now = C.today(), last = v => v.s.list[0]?.date || C.ymd(new Date(v.p.createdAt));
   const group = (title, list) => list.length > 0 && el('section', {}, el('h3', {}, title), el('div', { class: 'card list' }, list.map(({ p, s }) => {
-    const mark = el('span', { class: 'badge teal', 'aria-hidden': 'true' }, icon(projectIcon(p)));
+    const mark = el('span', { class: 'badge steel', 'aria-hidden': 'true' }, icon(projectIcon(p)));
     return el('button', { class: 'entry', type: 'button', on: () => projectSheet(p.id) }, mark, el('span', { class: 'what' }, p.name, el('small', {}, p.from ? [dayRange(p.from, p.to), tripState(p, now)].filter(Boolean).join(' · ') : L.kinds.expense.count(s.list.filter(x => C.kindOf(x) === 'expense').length))), el('span', { class: 'num' }, minus(whole(s.cost))));
   })));
   const by = f => (a, b) => f(a) < f(b) ? 1 : -1;
@@ -395,7 +395,12 @@ function drawTabs() {
   for (const b of bar.children) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   if (!$('trends')) $('add').before(el('button', { id: 'trends', type: 'button', 'aria-label': L.trends, on: trendsSheet }, futureIcon()));
   if (!$('projects')) $('add').after(el('button', { id: 'projects', type: 'button', 'aria-label': L.projects, on: projectsSheet }, icon('paint-brush')));
-  $('trends').hidden = $('projects').hidden = tab !== 'overview';
+  // Outside the overview the two side buttons slide behind the +, which gives a small bump as they go in or come out.
+  const away = tab !== 'overview';
+  if ($('trends').classList.contains('away') !== away) {
+    for (const id of ['trends', 'projects']) $(id).classList.toggle('away', away);
+    if (!calm.matches) $('add').animate([{ scale: 1 }, { scale: away ? 1.08 : .93 }, { scale: 1 }], { duration: 300, delay: away ? 130 : 0, easing: 'ease-in-out' });
+  }
   $('add').setAttribute('aria-label', L.kinds[tab === 'income' ? 'income' : 'expense'].addLabel);
 }
 function render() {
